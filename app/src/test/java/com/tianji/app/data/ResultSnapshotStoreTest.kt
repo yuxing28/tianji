@@ -13,7 +13,12 @@ class ResultSnapshotStoreTest {
     @Test
     fun tarotSnapshotRoundTripPreservesExactDraw() {
         val tarot = TarotEngine.draw("celtic", "事业发展", seed = 20261130, timeFactorIn = "night")
-        val snapshot = ResultSnapshot("tarot", "celtic|事业发展", 1L, ResultPayload.Tarot(tarot))
+        val snapshot = ResultSnapshot(
+            module = "tarot",
+            inputKey = "celtic|事业发展",
+            savedAt = 1L,
+            payload = ResultPayload.Tarot(tarot),
+        )
         val bundle = ResultBundle(1, mapOf("tarot" to snapshot))
 
         val restored = ResultSnapshotStore.decode(json.encodeToString(bundle))

@@ -29,7 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalFontScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -46,7 +46,7 @@ import com.tianji.app.engine.ZiweiEngine
  */
 @Composable
 fun ZiweiGridCard(c: ZiweiEngine.ZiweiChart) {
-    val fontScale = LocalFontScale.current
+    val fontScale = LocalDensity.current.fontScale
     var selected by remember { mutableStateOf<ZiweiEngine.ZiweiPalace?>(null) }
     if (fontScale >= 1.3f) {
         ZiweiPalaceList(c) { selected = it }

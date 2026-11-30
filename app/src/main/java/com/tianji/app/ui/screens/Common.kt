@@ -384,7 +384,12 @@ object ChartHub {
     suspend fun saveSnapshot(context: Context, module: String, inputKey: String, payload: ResultPayload) {
         val saved = ResultSnapshotStore.save(
             context,
-            ResultSnapshot(module, inputKey, System.currentTimeMillis(), payload),
+            ResultSnapshot(
+                module = module,
+                inputKey = inputKey,
+                savedAt = System.currentTimeMillis(),
+                payload = payload,
+            ),
         )
         storageError = if (saved) null else "结果暂时无法保存，当前解读仍可继续使用"
     }
@@ -442,7 +447,12 @@ private fun runInterpret(
             if (result.isSuccess && out.isNotEmpty()) {
                 HistoryStore.add(
                     appContext,
-                    HistoryEntry(System.currentTimeMillis(), module, input + focus?.let { " · 焦点$it" }.orEmpty(), out),
+                    HistoryEntry(
+                        time = System.currentTimeMillis(),
+                        module = module,
+                        input = input + focus?.let { " · 焦点$it" }.orEmpty(),
+                        result = out,
+                    ),
                 )
                 withContext(Dispatchers.Main) { setState(AiState.DONE) }
             } else {

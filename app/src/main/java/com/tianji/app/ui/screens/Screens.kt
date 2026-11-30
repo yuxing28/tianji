@@ -1167,6 +1167,7 @@ private fun MarriageStickSection(onGoSettings: () -> Unit) {
 
 @Composable
 fun TarotScreen(onGoSettings: () -> Unit) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var spreadName by rememberSaveable { mutableStateOf("三牌阵") }
     var question by rememberSaveable { mutableStateOf("") }
