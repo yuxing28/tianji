@@ -128,8 +128,8 @@ private val TianjiTypography = Typography().run {
         ),
         labelSmall = TextStyle(
             fontWeight = FontWeight.Normal,
-            fontSize = 11.sp,
-            letterSpacing = 1.sp,
+            fontSize = 12.sp,
+            letterSpacing = 0.4.sp,
         ),
     )
 }

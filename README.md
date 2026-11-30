@@ -2,7 +2,7 @@
 
 > 把 Agent 时代的玄学能力，带给普通手机用户的 Android AI 应用。
 
-开源社区里的八字、塔罗、风水等玄学 AI 能力，大多以"装进 Claude Code 的技能"形态存在，普通用户用不上；现有网页竞品又只做单点。**天机把「今日 · 八字 · 紫微 · 姻缘 · 塔罗 · 风水」六件套做成一个原生 Android App**——本地引擎保证排盘确定性，LLM 只负责解读，10 秒出结果，有氛围感、值得截图分享。
+开源社区里的八字、塔罗、风水等玄学 AI 能力，大多以"装进 Claude Code 的技能"形态存在，普通用户用不上；现有网页竞品又只做单点。**天机把「今日 · 八字 · 紫微 · 姻缘 · 塔罗 · 风水」做成一个原生 Android App**——本地引擎保证排盘确定性，LLM 只负责解读。主导航保留五个入口：今日 / 八字 / 紫微 / 姻缘 / 更多；塔罗、风水、解读历史与设置收进「更多」。
 
 ## 功能模块
 
@@ -25,8 +25,7 @@
 
 ## 应用下载
 
-- **APK 下载（v0.1.0）**：[GitHub Releases](https://github.com/yuxing28/tianji/releases/latest)
-- 直链：[tianji-v0.1.0-debug.apk](https://github.com/yuxing28/tianji/releases/download/v0.1.0/tianji-v0.1.0-debug.apk)（约 17MB）
+- **安装包**：[GitHub Releases](https://github.com/yuxing28/tianji/releases/latest)（当前代码版本 v0.2.0，以发布页实际产物为准）
 - 系统要求：Android 8.0+（minSdk 26）；debug 签名版本，安装时需允许"未知来源"
 - 无 Key 也能用：可完成排盘/抽牌看到结果，解读区引导去设置页配置 LLM
 
@@ -36,8 +35,8 @@
 - **UI**：Jetpack Compose + Material 3，单 Activity + Navigation Compose
 - **存储**：DataStore Preferences（LLM 配置、历史记录）
 - **网络**：OkHttp + kotlinx.serialization，支持 OpenAI 兼容与 Anthropic 两种协议
-- **测试**：JUnit 4，四大引擎单元测试
-- **构建**：Gradle Kotlin DSL，compileSdk 35 / targetSdk 35 / minSdk 26
+- **测试**：JUnit 4，七个引擎测试文件、44 个单元测试
+- **构建**：Gradle Kotlin DSL，compileSdk 36 / targetSdk 36 / minSdk 26
 
 ## 项目结构
 

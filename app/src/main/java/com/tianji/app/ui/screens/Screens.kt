@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Style
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -251,73 +252,31 @@ fun TodayScreen(
         }
         Spacer(Modifier.height(12.dp))
         Reveal(0) {
-            // Hero 卡（ai-assistant-dashboard 六段式）：当日一句话 = display 时刻，
-            // 编辑式排版：衬线大字 + 3 倍留白跳跃，层级靠留白不靠加粗
             SectionCard {
-                Spacer(Modifier.height(2.dp))
-                Text("「", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.height(6.dp))
-                Text(quote, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
-                Spacer(Modifier.height(14.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "今日天时",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "${almanac?.date ?: now.toLocalDate()} · ${yearGz}年",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    "${yearGz}年 ${almanac?.lunarText.orEmpty()} · 日柱 ${almanac?.dayGz.orEmpty()}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    almanac?.lunarText ?: "${now.monthValue}月${now.dayOfMonth}日",
+                    style = MaterialTheme.typography.headlineMedium,
                 )
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        Reveal(1) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.weight(1f)) { ModuleCard(Icons.Outlined.GridView, "八字排盘", "生辰 → 命盘", onBazi) }
-                Box(Modifier.weight(1f)) { ModuleCard(Icons.Outlined.Star, "紫微斗数", "十二宫 · 大限", onZiwei) }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Reveal(2) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.weight(1f)) { ModuleCard(Icons.Outlined.FavoriteBorder, "姻缘测算", "合婚 · 求签", onMarriage) }
-                Box(Modifier.weight(1f)) { ModuleCard(Icons.Outlined.Style, "塔罗占卜", "6 种牌阵", onTarot) }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Reveal(3) {
-            ModuleCard(Icons.Outlined.Explore, "风水堪舆", "命卦八宅 · 玄空飞星 · 流年煞方", onFengshui)
-        }
-        Spacer(Modifier.height(16.dp))
-        almanac?.let { alm ->
-            Reveal(3) {
-                SectionCard {
-                    // 日签骨架（用例库「节气日签」七要素的 App 内版）：印 + 农历 + 双日期 + 大字日柱
+                almanac?.let { alm ->
+                    Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        SealMark(28)
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "今日黄历",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                letterSpacing = 2.4.sp,
-                            )
-                            Text(alm.lunarText, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
-                        }
-                        Text(
-                            "${alm.date}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(
-                            alm.dayGz,
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
+                        Text(alm.dayGz, style = MaterialTheme.typography.titleLarge)
                         Spacer(Modifier.width(12.dp))
-                        Column {
+                        Column(Modifier.weight(1f)) {
                             Text(
                                 "建除 · ${alm.jianchu}",
                                 style = MaterialTheme.typography.labelMedium,
@@ -333,7 +292,7 @@ fun TodayScreen(
                     Spacer(Modifier.height(10.dp))
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.Top) {
                         Text(
                             "冲煞",
                             style = MaterialTheme.typography.labelSmall,
@@ -344,7 +303,7 @@ fun TodayScreen(
                     }
                     if (alm.flags.isNotEmpty() || alm.suji.isNotEmpty()) {
                         Spacer(Modifier.height(4.dp))
-                        Row {
+                        Row(verticalAlignment = Alignment.Top) {
                             Text(
                                 "忌",
                                 style = MaterialTheme.typography.labelSmall,
@@ -359,8 +318,40 @@ fun TodayScreen(
                         }
                     }
                 }
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "今日一言",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(quote, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
             }
-            Spacer(Modifier.height(8.dp))
+        }
+        Spacer(Modifier.height(20.dp))
+        Text("开始探索", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "从生辰信息开始，排盘在本机完成。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+        Reveal(1) { ModuleCard(Icons.Outlined.GridView, "八字排盘", "四柱 · 大运 · 流年", onBazi) }
+        Spacer(Modifier.height(8.dp))
+        Reveal(2) { ModuleCard(Icons.Outlined.Star, "紫微斗数", "十二宫 · 大限 · 四化", onZiwei) }
+        Spacer(Modifier.height(8.dp))
+        Reveal(3) { ModuleCard(Icons.Outlined.FavoriteBorder, "姻缘测算", "合婚 · 求签", onMarriage) }
+        Spacer(Modifier.height(20.dp))
+        Text("更多测算", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(10.dp))
+        Reveal(3) { ModuleCard(Icons.Outlined.Style, "塔罗占卜", "单张 · 三张 · 凯尔特十字", onTarot) }
+        Spacer(Modifier.height(8.dp))
+        Reveal(4) { ModuleCard(Icons.Outlined.Explore, "风水堪舆", "命卦八宅 · 玄空飞星", onFengshui) }
+        Spacer(Modifier.height(12.dp))
+        almanac?.let { alm ->
             Reveal(4) {
                 AiInterpretSection(
                     facts = AlmanacEngine.report(alm),
@@ -386,7 +377,8 @@ fun TodayScreen(
                         ) { Text("全部", style = MaterialTheme.typography.labelSmall) }
                     }
                     Spacer(Modifier.height(4.dp))
-                    recent.take(3).forEach { e ->
+                    recent.take(3).forEachIndexed { index, e ->
+                        if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Column(Modifier.padding(vertical = 6.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
@@ -422,6 +414,40 @@ fun TodayScreen(
     }
 }
 
+@Composable
+fun MoreScreen(
+    onTarot: () -> Unit,
+    onFengshui: () -> Unit,
+    onHistory: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberTabScroll("more"))
+            .padding(16.dp),
+    ) {
+        PageHeader(tag = "MORE · 工具与偏好", title = "更多")
+        Text("探索", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(10.dp))
+        ModuleCard(Icons.Outlined.Style, "塔罗占卜", "单张 · 三张 · 凯尔特十字", onTarot)
+        Spacer(Modifier.height(8.dp))
+        ModuleCard(Icons.Outlined.Explore, "风水堪舆", "命卦八宅 · 玄空飞星 · 流年煞方", onFengshui)
+        Spacer(Modifier.height(20.dp))
+        Text("记录与偏好", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(10.dp))
+        ModuleCard(Icons.Outlined.History, "解读历史", "查看、展开或清空过往解读", onHistory)
+        Spacer(Modifier.height(8.dp))
+        ModuleCard(Icons.Outlined.Settings, "设置", "模型服务 · 主题 · 隐私", onSettings)
+        Spacer(Modifier.height(16.dp))
+        Text(
+            "排盘在本机完成；只有发起 AI 解读时，才会把排盘所需的最小字段发送到你配置的模型服务。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 // ---------------------------------------------------------------------------
 // 八字
 // ---------------------------------------------------------------------------
@@ -441,8 +467,11 @@ fun BaziScreen(onGoSettings: () -> Unit) {
     val sex = sexTouched ?: savedSex ?: "男"
     val lon = lonTouched ?: savedLongitude ?: ""
     var err by remember { mutableStateOf<String?>(null) }
-    // 生日输入：上次输入自动回填（null = 用户未动过 → 已存值 → 示例占位）
-    val birth = remember(savedDate) { BirthInputState(savedDate ?: "1990-05-15") }
+    // 首次使用留空，已保存的生日自动回填。
+    val birth = remember(savedDate) { BirthInputState(savedDate ?: "") }
+    val inputKey = listOf(
+        birth.fingerprint(), shichen, sex, lon.trim().toDoubleOrNull()?.toString() ?: lon.trim(),
+    ).joinToString("|")
 
     Column(
         Modifier
@@ -486,6 +515,7 @@ fun BaziScreen(onGoSettings: () -> Unit) {
                                 sex = sex,
                                 longitude = lonVal,
                             )
+                            ChartHub.baziInput = inputKey
                             err = null
                         } catch (e: Exception) {
                             err = e.message ?: "计算失败"
@@ -502,6 +532,7 @@ fun BaziScreen(onGoSettings: () -> Unit) {
         }
         val r = ChartHub.bazi
         if (r != null) {
+            StaleResultNotice(ChartHub.baziInput != null && ChartHub.baziInput != inputKey)
             Spacer(Modifier.height(12.dp))
             Reveal(0) {
                 Column {
@@ -570,7 +601,10 @@ fun ZiweiScreen(onGoSettings: () -> Unit) {
     val sex = sexTouched ?: savedSex ?: "男"
     val lon = lonTouched ?: savedLongitude ?: ""
     var err by remember { mutableStateOf<String?>(null) }
-    val birth = remember(savedDate) { BirthInputState(savedDate ?: "1990-05-15") }
+    val birth = remember(savedDate) { BirthInputState(savedDate ?: "") }
+    val inputKey = listOf(
+        birth.fingerprint(), shichen, sex, lon.trim().toDoubleOrNull()?.toString() ?: lon.trim(),
+    ).joinToString("|")
 
     Column(
         Modifier
@@ -612,6 +646,7 @@ fun ZiweiScreen(onGoSettings: () -> Unit) {
                             InputMemoryStore.save(context, "ziwei.sex", sex)
                             InputMemoryStore.save(context, "ziwei.longitude", if (lonVal != null) lonVal.toString() else "")
                             ChartHub.ziwei = ZiweiEngine.compute(d, shichen, sex, lonVal)
+                            ChartHub.ziweiInput = inputKey
                             err = null
                         } catch (e: Exception) {
                             err = e.message ?: "计算失败"
@@ -628,6 +663,7 @@ fun ZiweiScreen(onGoSettings: () -> Unit) {
         }
         val c = ChartHub.ziwei
         if (c != null) {
+            StaleResultNotice(ChartHub.ziweiInput != null && ChartHub.ziweiInput != inputKey)
             val ming = c.palaceByName("命宫")
             Spacer(Modifier.height(12.dp))
             Reveal(0) {
@@ -724,8 +760,8 @@ private fun MarriageMatchSection(onGoSettings: () -> Unit) {
     val bShichen = bShichenTouched ?: "未知"
     val bSex = bSexTouched ?: "女"
     var err by remember { mutableStateOf<String?>(null) }
-    val aBirth = remember(savedA) { BirthInputState(savedA ?: "1990-05-15") }
-    val bBirth = remember(savedB) { BirthInputState(savedB ?: "1992-08-20") }
+    val aBirth = remember(savedA) { BirthInputState(savedA ?: "") }
+    val bBirth = remember(savedB) { BirthInputState(savedB ?: "") }
 
     Column {
         SectionCard {
@@ -1182,7 +1218,10 @@ fun FengshuiScreen(onGoSettings: () -> Unit) {
     val tigua = tiguaTouched ?: false
     var err by remember { mutableStateOf<String?>(null) }
     var lastDate by remember { mutableStateOf<String?>(null) }
-    val birth = remember(savedDate) { BirthInputState(savedDate ?: "1990-05-15") }
+    val birth = remember(savedDate) { BirthInputState(savedDate ?: "") }
+    val inputKey = listOf(
+        birth.fingerprint(), sex, sitting, degrees.trim(), moveIn.trim(), tigua,
+    ).joinToString("|")
 
     Column(
         Modifier
@@ -1346,6 +1385,7 @@ fun FengshuiScreen(onGoSettings: () -> Unit) {
                             ChartHub.fengshui = mountain to FengshuiEngine.bazhai(
                                 d, sex == "男", mountain, tigua, offForJian, moveInYear,
                             )
+                            ChartHub.fengshuiInput = inputKey
                             err = null
                         } catch (e: Exception) {
                             err = e.message ?: "计算失败"
@@ -1362,6 +1402,7 @@ fun FengshuiScreen(onGoSettings: () -> Unit) {
         }
         val h = ChartHub.fengshui
         if (h != null) {
+            StaleResultNotice(ChartHub.fengshuiInput != null && ChartHub.fengshuiInput != inputKey)
             val (mountain, r) = h
             Spacer(Modifier.height(12.dp))
             Reveal(0) {
@@ -1450,7 +1491,7 @@ fun FengshuiScreen(onGoSettings: () -> Unit) {
                     SectionCard {
                         Text("立向提示", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                         Spacer(Modifier.height(4.dp))
-                        r.jian.forEach { Text("⚠ $it", style = MaterialTheme.typography.bodySmall) }
+                        r.jian.forEach { Text("注意：$it", style = MaterialTheme.typography.bodySmall) }
                     }
                 }
             }
@@ -1479,7 +1520,7 @@ fun SettingsScreen(onBack: () -> Unit, onHistory: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val saved by remember { LlmConfigStore.flow(context) }.collectAsState(initial = LlmConfig())
-            val themeMode by remember { AppSettingsStore.flow(context) }.collectAsState(initial = "dark")
+    val themeMode by remember { AppSettingsStore.flow(context) }.collectAsState(initial = "dark")
     val dynamicColor by remember { AppSettingsStore.dynamicColorFlow(context) }.collectAsState(initial = false)
     var provider by remember(saved.provider) { mutableStateOf(saved.provider) }
     var baseUrl by remember(saved.baseUrl) { mutableStateOf(saved.baseUrl) }
@@ -1662,10 +1703,11 @@ private fun historyTime(t: Long): String =
     SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(java.util.Date(t))
 
 @Composable
-fun HistoryScreen(onBack: () -> Unit) {
+fun HistoryScreen(onBack: () -> Unit, onExplore: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val entries by remember { HistoryStore.flow(context) }.collectAsState(initial = emptyList())
+    var showClearDialog by remember { mutableStateOf(false) }
 
     Column(
         Modifier
@@ -1682,11 +1724,15 @@ fun HistoryScreen(onBack: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         if (entries.isEmpty()) {
             SectionCard {
+                Text("还没有解读记录", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    "还没有解读记录。每一次排盘解读都会自动收进这里，像一本随身的命书。",
-                    style = MaterialTheme.typography.labelSmall,
+                    "完成一次 AI 解读后，结果会自动收进这里，方便你之后回看。",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = onExplore, modifier = Modifier.fillMaxWidth()) { Text("去今日看看") }
             }
         }
         entries.forEach { e ->
@@ -1710,7 +1756,7 @@ fun HistoryScreen(onBack: () -> Unit) {
                 Text(e.input.ifBlank { "（无输入）" }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(6.dp))
                 if (open) InterpretationBody(e.result) else Text(
-                    e.result,
+                    shareableText(e.result),
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 6,
                     overflow = TextOverflow.Ellipsis,
@@ -1723,9 +1769,28 @@ fun HistoryScreen(onBack: () -> Unit) {
         }
         if (entries.isNotEmpty()) {
             OutlinedButton(
-                onClick = { scope.launch { HistoryStore.clear(context) } },
+                onClick = { showClearDialog = true },
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("清空记录") }
+            ) { Text("清空记录", color = MaterialTheme.colorScheme.error) }
         }
+    }
+
+    if (showClearDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearDialog = false },
+            title = { Text("清空全部解读记录？") },
+            text = { Text("清空后无法恢复。出生信息和模型配置不会受影响。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch { HistoryStore.clear(context) }
+                    showClearDialog = false
+                }) {
+                    Text("确认清空", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDialog = false }) { Text("取消") }
+            },
+        )
     }
 }

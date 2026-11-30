@@ -7,12 +7,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Style
-import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -38,6 +37,7 @@ import com.tianji.app.ui.screens.BaziScreen
 import com.tianji.app.ui.screens.FengshuiScreen
 import com.tianji.app.ui.screens.HistoryScreen
 import com.tianji.app.ui.screens.MarriageScreen
+import com.tianji.app.ui.screens.MoreScreen
 import com.tianji.app.ui.screens.SettingsScreen
 import com.tianji.app.ui.screens.TarotScreen
 import com.tianji.app.ui.screens.TodayScreen
@@ -67,13 +67,13 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 private val tabs = listOf(
     Tab("today", "今日", Icons.Filled.Home),
     Tab("bazi", "八字", Icons.Filled.GridView),
-    Tab("ziwei", "紫微", Icons.Filled.ThumbUp),
+    Tab("ziwei", "紫微", Icons.Filled.Star),
     Tab("marriage", "姻缘", Icons.Filled.FavoriteBorder),
-    Tab("tarot", "塔罗", Icons.Filled.Style),
-    Tab("fengshui", "风水", Icons.Filled.Explore),
+    Tab("more", "更多", Icons.Filled.MoreHoriz),
 )
 
 private val tabRoutes = tabs.map { it.route }.toSet()
+private val moreRoutes = setOf("more", "tarot", "fengshui", "history", "settings")
 
 @Composable
 fun TianjiApp() {
@@ -90,7 +90,8 @@ fun TianjiApp() {
             NavigationBar {
                 tabs.forEach { tab ->
                     NavigationBarItem(
-                        selected = currentRoute == tab.route,
+                        selected = currentRoute == tab.route ||
+                            (tab.route == "more" && currentRoute in moreRoutes),
                         onClick = {
                             when {
                                 currentRoute == tab.route -> {
@@ -150,6 +151,14 @@ fun TianjiApp() {
             composable("bazi") { BaziScreen(onGoSettings = { navController.navigate("settings") }) }
             composable("ziwei") { ZiweiScreen(onGoSettings = { navController.navigate("settings") }) }
             composable("marriage") { MarriageScreen(onGoSettings = { navController.navigate("settings") }) }
+            composable("more") {
+                MoreScreen(
+                    onTarot = { navController.navigate("tarot") },
+                    onFengshui = { navController.navigate("fengshui") },
+                    onHistory = { navController.navigate("history") },
+                    onSettings = { navController.navigate("settings") },
+                )
+            }
             composable("tarot") { TarotScreen(onGoSettings = { navController.navigate("settings") }) }
             composable("fengshui") { FengshuiScreen(onGoSettings = { navController.navigate("settings") }) }
             composable("settings") {
@@ -158,7 +167,21 @@ fun TianjiApp() {
                     onHistory = { navController.navigate("history") },
                 )
             }
-            composable("history") { HistoryScreen(onBack = { navController.popBackStack() }) }
+            composable("history") {
+                HistoryScreen(
+                    onBack = { navController.popBackStack() },
+                    onExplore = {
+                        navController.navigate("today") {
+                            popUpTo(navController.graph.findStartDestination().id) {
+                                inclusive = true
+                                saveState = true
+                            }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
+                )
+            }
         }
     }
 

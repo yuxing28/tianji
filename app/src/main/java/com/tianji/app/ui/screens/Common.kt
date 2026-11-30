@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
@@ -68,11 +69,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.tianji.app.data.HistoryEntry
 import com.tianji.app.data.HistoryStore
@@ -142,7 +140,7 @@ fun PageHeader(tag: String, title: String) {
             tag,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            letterSpacing = 2.4.sp,
+            letterSpacing = 0.8.sp,
         )
         Spacer(Modifier.height(4.dp))
         Text(title, style = MaterialTheme.typography.headlineMedium)
@@ -224,8 +222,7 @@ private const val BASE_STYLE =
 
 fun systemPrompt(moduleHint: String): String = BASE_STYLE + moduleHint
 
-/** 解读正文排版：首行缩进两字、行距舒展、两端对齐；「大白话总结」做小节标题；免责声明弱化。 */
-private val proseIndent = TextIndent(firstLine = 2.em)
+/** 解读正文采用移动端左对齐与舒适行距，长段落不拉伸字距。 */
 
 private fun isBulletLine(p: String): Boolean =
     p.startsWith("-") || p.startsWith("•") || p.startsWith("·") || p.startsWith("【") || p.startsWith("「") ||
@@ -267,8 +264,7 @@ fun InterpretationBody(text: String) {
                     if (rest.isNotEmpty()) {
                         Text(
                             rest,
-                            style = if (isBulletLine(rest)) prose else prose.copy(textIndent = proseIndent),
-                            textAlign = TextAlign.Justify,
+                            style = prose,
                         )
                     }
                 }
@@ -280,8 +276,7 @@ fun InterpretationBody(text: String) {
                 isBulletLine(p) -> Text(p, style = prose)
                 else -> Text(
                     p,
-                    style = prose.copy(textIndent = proseIndent),
-                    textAlign = TextAlign.Justify,
+                    style = prose,
                 )
             }
         }
@@ -311,12 +306,15 @@ object InterpretHub {
 /** 应用级排盘/抽签结果：切 tab、进出设置后仍在。 */
 object ChartHub {
     var bazi by mutableStateOf<BaziEngine.BaziResult?>(null)
+    var baziInput by mutableStateOf<String?>(null)
     var matchPair by mutableStateOf<Pair<BaziEngine.BaziResult, BaziEngine.BaziResult>?>(null)
     var match by mutableStateOf<MarriageEngine.MatchResult?>(null)
     var stick by mutableStateOf<MarriageEngine.Stick?>(null)
     var tarot by mutableStateOf<TarotEngine.DrawResult?>(null)
     var fengshui by mutableStateOf<Pair<String?, FengshuiEngine.BazhaiResult>?>(null)
+    var fengshuiInput by mutableStateOf<String?>(null)
     var ziwei by mutableStateOf<ZiweiEngine.ZiweiChart?>(null)
+    var ziweiInput by mutableStateOf<String?>(null)
 }
 
 /** 底部 tab 再次点击当前页时，让该页滚回顶部。 */
@@ -674,21 +672,18 @@ fun KV(key: String, value: String) {
  */
 @Composable
 fun ResultHeadline(text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier
-                .width(2.dp)
-                .height(20.dp)
-                .background(MaterialTheme.colorScheme.primary),
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.primary,
-        )
-    }
+    Text(
+        "结论",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.primary,
+    )
+    Spacer(Modifier.height(4.dp))
+    Text(
+        text,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Medium,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
     Spacer(Modifier.height(10.dp))
 }
 
@@ -704,6 +699,32 @@ fun PlainNote(text: String) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     Spacer(Modifier.height(10.dp))
+}
+
+@Composable
+fun StaleResultNotice(visible: Boolean) {
+    if (!visible) return
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp))
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Outlined.Info,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            "输入已修改，下方仍是上次结果；重新计算后更新。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    Spacer(Modifier.height(8.dp))
 }
 
 /** 圆形图标操作钮（44dp 触控 + 二字标签）：解读完成区的动作形态。 */
@@ -801,6 +822,7 @@ class BirthInputState(initialSolar: String) {
 
     fun resolve(): LocalDate {
         if (mode == "solar") {
+            if (solarDate.isBlank()) throw IllegalArgumentException("请先选择出生日期")
             return parseYmdOrNull(solarDate)
                 ?: throw IllegalArgumentException("日期格式应为 YYYY-MM-DD")
         }
@@ -813,6 +835,11 @@ class BirthInputState(initialSolar: String) {
             )
         }
         return BaziEngine.lunarToSolar(y, lunarMonth, d, lunarLeap)
+    }
+
+    fun fingerprint(): String = runCatching { resolve().toString() }.getOrElse {
+        listOf(mode, solarDate.trim(), lunarYear.trim(), lunarMonth, lunarLeap, lunarDay.trim())
+            .joinToString("|")
     }
 
     /** 展示用摘要（阳历口径，用于历史记录与解读输入摘要）。 */
