@@ -9,8 +9,7 @@
         android:fillColor="#00000000"
         android:strokeColor="@color/tj_primary"
         android:strokeWidth="3.5"
-        android:strokeLineCap="round"
-        android:strokeDashArray="174 15" />
+        android:strokeLineCap="round" />
     <path
         android:pathData="M40,40 L68,40 L68,68 L40,68 Z"
         android:fillColor="#00000000"
