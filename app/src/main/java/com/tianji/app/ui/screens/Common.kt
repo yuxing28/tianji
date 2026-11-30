@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
@@ -73,6 +74,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tianji.app.data.ResultBundle
+import com.tianji.app.data.ResultPayload
+import com.tianji.app.data.ResultSnapshot
+import com.tianji.app.data.ResultSnapshotStore
 import com.tianji.app.data.HistoryEntry
 import com.tianji.app.data.HistoryStore
 import com.tianji.app.data.LlmConfig
@@ -327,6 +332,62 @@ object ChartHub {
     var fengshuiInput by mutableStateOf<String?>(null)
     var ziwei by mutableStateOf<ZiweiEngine.ZiweiChart?>(null)
     var ziweiInput by mutableStateOf<String?>(null)
+    var storageError by mutableStateOf<String?>(null)
+
+    fun restore(bundle: ResultBundle) {
+        storageError = null
+        clear()
+        bundle.entries.values.forEach { snapshot ->
+            val payload = snapshot.payload
+            when (payload) {
+                is ResultPayload.Bazi -> {
+                    bazi = payload.result
+                    baziInput = snapshot.inputKey
+                }
+                is ResultPayload.Ziwei -> {
+                    ziwei = payload.result
+                    ziweiInput = snapshot.inputKey
+                }
+                is ResultPayload.Match -> {
+                    matchPair = payload.a to payload.b
+                    match = payload.result
+                    matchInput = snapshot.inputKey
+                }
+                is ResultPayload.Stick -> stick = payload.result
+                is ResultPayload.Tarot -> {
+                    tarot = payload.result
+                    tarotInput = snapshot.inputKey
+                }
+                is ResultPayload.Fengshui -> {
+                    fengshui = payload.sittingMountain to payload.result
+                    fengshuiInput = snapshot.inputKey
+                }
+            }
+        }
+    }
+
+    fun clear() {
+        bazi = null
+        baziInput = null
+        matchPair = null
+        match = null
+        matchInput = null
+        stick = null
+        tarot = null
+        tarotInput = null
+        fengshui = null
+        fengshuiInput = null
+        ziwei = null
+        ziweiInput = null
+    }
+
+    suspend fun saveSnapshot(context: Context, module: String, inputKey: String, payload: ResultPayload) {
+        val saved = ResultSnapshotStore.save(
+            context,
+            ResultSnapshot(module, inputKey, System.currentTimeMillis(), payload),
+        )
+        storageError = if (saved) null else "结果暂时无法保存，当前解读仍可继续使用"
+    }
 }
 
 /** 底部 tab 再次点击当前页时，让该页滚回顶部。 */
@@ -407,6 +468,20 @@ private fun runInterpret(
     }
 }
 
+internal fun buildShareText(module: String, text: String, inputSummary: String, includeInput: Boolean): String =
+    buildString {
+        append("【天机 · ")
+        append(module)
+        append("解读】")
+        if (includeInput && inputSummary.isNotBlank()) {
+            append('\n')
+            append(inputSummary)
+        }
+        append("\n\n")
+        append(shareableText(text))
+        append('\n')
+    }
+
 /** 引擎事实 → LLM 流式解读。facts 为 null 时提示先完成输入。成功后自动存入解读历史。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -425,6 +500,18 @@ fun AiInterpretSection(
     }
     val config = loadedConfig ?: return
     val s = InterpretHub.get(module)
+    var showShareDialog by remember { mutableStateOf(false) }
+
+    fun share(includeInput: Boolean) {
+        val shareText = buildShareText(module, s.text, inputSummary, includeInput)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "天机 · ${module}解读")
+            putExtra(Intent.EXTRA_TEXT, shareText)
+        }
+        context.startActivity(Intent.createChooser(send, "分享解读"))
+        showShareDialog = false
+    }
 
     LaunchedEffect(facts, s.status) {
         if (s.lastFacts != null && s.lastFacts != facts && s.status != AiState.RUNNING) {
@@ -584,26 +671,7 @@ fun AiInterpretSection(
                             )
                             android.widget.Toast.makeText(context, "已复制", android.widget.Toast.LENGTH_SHORT).show()
                         }
-                        ActionIcon(Icons.Filled.Share, "分享") {
-                            val shareText = buildString {
-                                append("【天机 · ")
-                                append(module)
-                                append("解读】")
-                                if (inputSummary.isNotBlank()) {
-                                    append('\n')
-                                    append(inputSummary)
-                                }
-                                append("\n\n")
-                                append(shareableText(s.text))
-                                append('\n')
-                            }
-                            val send = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "天机 · ${module}解读")
-                                putExtra(Intent.EXTRA_TEXT, shareText)
-                            }
-                            context.startActivity(Intent.createChooser(send, "分享解读"))
-                        }
+                        ActionIcon(Icons.Filled.Share, "分享") { showShareDialog = true }
                     }
                     // 升级钩子（豆包临床模式）：常驻追问焦点
                     if (followUps.isNotEmpty()) {
@@ -649,6 +717,26 @@ fun AiInterpretSection(
                 ) { Text(if (s.text.isNotEmpty()) "重新解读（覆盖半篇）" else "重试") }
             }
         }
+    }
+
+    if (showShareDialog) {
+        AlertDialog(
+            onDismissRequest = { showShareDialog = false },
+            title = { Text("分享哪些内容？") },
+            text = {
+                Text(
+                    "默认只分享解读正文，不包含生日、姓名或所问问题。你也可以明确选择附加测算摘要。",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = { TextButton(onClick = { share(false) }) { Text("仅分享解读") } },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { showShareDialog = false }) { Text("取消") }
+                    TextButton(onClick = { share(true) }) { Text("附加测算摘要") }
+                }
+            },
+        )
     }
 }
 

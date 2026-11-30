@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Style
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -73,6 +75,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -81,11 +84,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tianji.app.data.AppSettingsStore
+import com.tianji.app.data.HistoryState
 import com.tianji.app.data.HistoryStore
 import com.tianji.app.data.InputMemoryStore
 import com.tianji.app.data.LlmConfig
 import com.tianji.app.data.LlmConfigStore
+import com.tianji.app.data.LocalCleanupOptions
+import com.tianji.app.data.LocalDataManager
 import com.tianji.app.data.LLM_PRESETS
+import com.tianji.app.data.ResultPayload
 import com.tianji.app.engine.AlmanacEngine
 import com.tianji.app.engine.BaziEngine
 import com.tianji.app.engine.FengshuiEngine
@@ -292,7 +299,8 @@ fun TodayScreen(
     val yearGz = remember(today) { BaziEngine.liunianGz(today.year) }
     val quote = remember(today) { dailyPick(QUOTES, today) }
     val context = LocalContext.current
-    val recent by HistoryStore.flow(context).collectAsState(initial = emptyList())
+    val history by remember { HistoryStore.flow(context) }.collectAsState(initial = null)
+    val recent = (history as? HistoryState.Ready)?.entries.orEmpty()
 
     Column(
         Modifier
@@ -310,6 +318,15 @@ fun TodayScreen(
             }
         }
         Spacer(Modifier.height(12.dp))
+        ChartHub.storageError?.let { message ->
+            SectionCard {
+                Text("本机存储提醒", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.height(4.dp))
+                Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = onSettings) { Text("前往设置") }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
         Reveal(0) {
             SectionCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -435,6 +452,19 @@ fun TodayScreen(
             Spacer(Modifier.height(8.dp))
         }
         // 最近解读（Dashboard「Recent」段）：纯文本单行预览，不渲染富文本（DSH 文本三表示）
+        if (history is HistoryState.Corrupt) {
+            Spacer(Modifier.height(12.dp))
+            SectionCard {
+                Text("解读历史读取失败", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "本机记录可能已损坏，可前往历史页查看并清理。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(onClick = onHistory) { Text("查看历史") }
+            }
+        }
         if (recent.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
             Reveal(5) {
@@ -597,6 +627,7 @@ fun BaziScreen(onGoSettings: () -> Unit) {
                             InputMemoryStore.save(context, "bazi.longitude", lonVal?.toString().orEmpty())
                             ChartHub.bazi = result
                             ChartHub.baziInput = requestedKey
+                            ChartHub.saveSnapshot(context, "bazi", requestedKey, ResultPayload.Bazi(result))
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -742,6 +773,7 @@ fun ZiweiScreen(onGoSettings: () -> Unit) {
                             InputMemoryStore.save(context, "ziwei.longitude", lonVal?.toString().orEmpty())
                             ChartHub.ziwei = result
                             ChartHub.ziweiInput = requestedKey
+                            ChartHub.saveSnapshot(context, "ziwei", requestedKey, ResultPayload.Ziwei(result))
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -926,6 +958,10 @@ private fun MarriageMatchSection(onGoSettings: () -> Unit) {
                         ChartHub.matchPair = pair
                         ChartHub.match = matchResult
                         ChartHub.matchInput = requestedKey
+                        ChartHub.saveSnapshot(
+                            context, "match", requestedKey,
+                            ResultPayload.Match(pair.first, pair.second, matchResult),
+                        )
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -1000,6 +1036,7 @@ private fun MarriageMatchSection(onGoSettings: () -> Unit) {
 
 @Composable
 private fun MarriageStickSection(onGoSettings: () -> Unit) {
+    val context = LocalContext.current
     var name by rememberSaveable { mutableStateOf("") }
     var question by rememberSaveable { mutableStateOf("") }
     var shaking by rememberSaveable { mutableStateOf(false) }
@@ -1085,7 +1122,9 @@ private fun MarriageStickSection(onGoSettings: () -> Unit) {
                     delay(1500)
                     val idx = ((LocalTime.now().hour + 1) / 2) % 12
                     val no = MarriageEngine.stickNo(name, question, idx, LocalDate.now())
-                    ChartHub.stick = MarriageEngine.drawStick(no)
+                    val result = MarriageEngine.drawStick(no)
+                    ChartHub.stick = result
+                    ChartHub.saveSnapshot(context, "stick", "$name|$question", ResultPayload.Stick(result))
                     shaking = false
                 }
             }
@@ -1168,6 +1207,7 @@ fun TarotScreen(onGoSettings: () -> Unit) {
                             }
                             ChartHub.tarot = result
                             ChartHub.tarotInput = requestedKey
+                            ChartHub.saveSnapshot(context, "tarot", requestedKey, ResultPayload.Tarot(result))
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -1559,6 +1599,10 @@ fun FengshuiScreen(onGoSettings: () -> Unit) {
                             lastDate = d.toString()
                             ChartHub.fengshui = result
                             ChartHub.fengshuiInput = requestedKey
+                            ChartHub.saveSnapshot(
+                                context, "fengshui", requestedKey,
+                                ResultPayload.Fengshui(result.first, result.second),
+                            )
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -1690,6 +1734,20 @@ fun FengshuiScreen(onGoSettings: () -> Unit) {
 // 设置
 // ---------------------------------------------------------------------------
 
+private enum class SettingsSaveState { IDLE, SAVING, SAVED, ERROR }
+
+@Composable
+private fun CleanupChoice(text: String, checked: Boolean, enabled: Boolean, onChecked: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChecked),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = checked, onCheckedChange = null)
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(onBack: () -> Unit, onHistory: () -> Unit) {
@@ -1710,15 +1768,25 @@ fun SettingsScreen(onBack: () -> Unit, onHistory: () -> Unit) {
     var testOk by remember { mutableStateOf<Long?>(null) }
     var testedKey by remember { mutableStateOf<String?>(null) }
     var testErr by remember { mutableStateOf<String?>(null) }
-    var savedHint by remember { mutableStateOf(false) }
+    var saveState by remember { mutableStateOf(SettingsSaveState.IDLE) }
+    var saveError by remember { mutableStateOf<String?>(null) }
     var showClearKey by remember { mutableStateOf(false) }
+    var showCleanup by remember { mutableStateOf(false) }
+    var cleanupOptions by remember { mutableStateOf(LocalCleanupOptions()) }
+    var cleanupBusy by remember { mutableStateOf(false) }
+    var cleanupError by remember { mutableStateOf<String?>(null) }
 
     val draft = LlmConfig(baseUrl, apiKey, model, provider)
     val validationError = draft.validationError()
     val urlError = draft.baseUrlValidationError()
     val currentKey = listOf(provider, baseUrl.trim(), apiKey.trim(), model.trim()).joinToString("|")
+    var persistedKey by remember {
+        mutableStateOf(listOf(saved.provider, saved.baseUrl.trim(), saved.apiKey.trim(), saved.model.trim()).joinToString("|"))
+    }
+    val isDirty = currentKey != persistedKey
     val canTest = validationError == null && !testing
-    val canSave = testOk != null && testedKey == currentKey && validationError == null && !testing
+    val canSave = testOk != null && testedKey == currentKey && validationError == null &&
+        !testing && saveState != SettingsSaveState.SAVING && isDirty
 
     Column(
         Modifier
@@ -1749,7 +1817,7 @@ fun SettingsScreen(onBack: () -> Unit, onHistory: () -> Unit) {
                             model = p.model
                             testOk = null
                             testErr = null
-                            savedHint = false
+                            saveState = SettingsSaveState.IDLE; saveError = null
                         },
                         label = { Text(p.name) },
                     )
@@ -1757,7 +1825,7 @@ fun SettingsScreen(onBack: () -> Unit, onHistory: () -> Unit) {
             }
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(
-                value = baseUrl, onValueChange = { baseUrl = it; testOk = null; testErr = null; savedHint = false },
+                value = baseUrl, onValueChange = { baseUrl = it; testOk = null; testErr = null; saveState = SettingsSaveState.IDLE; saveError = null },
                 label = { Text("API 地址（含版本路径）") },
                 placeholder = { Text("https://api.deepseek.com/v1") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
@@ -1769,7 +1837,7 @@ fun SettingsScreen(onBack: () -> Unit, onHistory: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             var showKey by remember { mutableStateOf(false) }
             OutlinedTextField(
-                value = apiKey, onValueChange = { apiKey = it; testOk = null; testErr = null; savedHint = false },
+                value = apiKey, onValueChange = { apiKey = it; testOk = null; testErr = null; saveState = SettingsSaveState.IDLE; saveError = null },
                 label = { Text("API Key") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
                 visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
@@ -1793,7 +1861,7 @@ fun SettingsScreen(onBack: () -> Unit, onHistory: () -> Unit) {
             }
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
-                value = model, onValueChange = { model = it; testOk = null; testErr = null; savedHint = false },
+                value = model, onValueChange = { model = it; testOk = null; testErr = null; saveState = SettingsSaveState.IDLE; saveError = null },
                 label = { Text("模型名") },
                 placeholder = { Text("deepseek-chat / glm-4-flash / qwen-plus …") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
@@ -1832,17 +1900,32 @@ fun SettingsScreen(onBack: () -> Unit, onHistory: () -> Unit) {
                 Spacer(Modifier.height(6.dp))
                 Text("连接失败：$it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
             }
-            Spacer(Modifier.height(10.dp))
-            Button(
-                onClick = {
-                    scope.launch {
-                        LlmConfigStore.save(context, LlmConfig(baseUrl, apiKey, model, provider))
-                        savedHint = true
-                    }
-                },
-                enabled = canSave,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("保存") }
+            if (isDirty || saveState == SettingsSaveState.SAVING || saveState == SettingsSaveState.ERROR) {
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        if (!canSave) return@Button
+                        val configAtClick = draft
+                        val keyAtClick = currentKey
+                        saveState = SettingsSaveState.SAVING
+                        saveError = null
+                        scope.launch {
+                            try {
+                                LlmConfigStore.save(context, configAtClick)
+                                persistedKey = keyAtClick
+                                saveState = SettingsSaveState.SAVED
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                saveState = SettingsSaveState.ERROR
+                                saveError = "保存失败，请检查本机存储后重试"
+                            }
+                        }
+                    },
+                    enabled = canSave,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (saveState == SettingsSaveState.SAVING) "保存中…" else if (saveState == SettingsSaveState.ERROR) "重试保存" else "保存") }
+            }
             if (testOk == null && !testing) {
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -1858,9 +1941,13 @@ fun SettingsScreen(onBack: () -> Unit, onHistory: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (savedHint) {
+            if (saveState == SettingsSaveState.SAVED) {
                 Spacer(Modifier.height(6.dp))
                 Text("已保存 · Key 已由系统密钥库加密保护", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            }
+            saveError?.let {
+                Spacer(Modifier.height(6.dp))
+                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -1894,10 +1981,84 @@ fun SettingsScreen(onBack: () -> Unit, onHistory: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         ModuleCard(Icons.Outlined.History, "解读历史", "过往的 AI 解读记录", onHistory)
         Spacer(Modifier.height(12.dp))
+        SectionCard {
+            Text("本机数据", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "可分类清理解读历史、输入记忆、模型配置与结果快照。主题和使用须知确认会保留。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(onClick = { cleanupError = null; showCleanup = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("清理本机数据")
+            }
+        }
+        Spacer(Modifier.height(12.dp))
         Text(
             "出生信息只保存在本机；发送给 LLM 的仅为排盘所需最小字段；解读记录同样仅保存在本机。所有解读仅供娱乐参考。",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    if (showCleanup) {
+        AlertDialog(
+            onDismissRequest = { if (!cleanupBusy) showCleanup = false },
+            title = { Text("清理本机数据") },
+            text = {
+                Column {
+                    Text("请选择要清理的内容。此操作无法撤销，但不会清除主题偏好。")
+                    Spacer(Modifier.height(8.dp))
+                    CleanupChoice("解读历史", cleanupOptions.history, !cleanupBusy) { cleanupOptions = cleanupOptions.copy(history = it) }
+                    CleanupChoice("输入记忆（生日、坐山等）", cleanupOptions.inputs, !cleanupBusy) { cleanupOptions = cleanupOptions.copy(inputs = it) }
+                    CleanupChoice("模型配置与 API Key", cleanupOptions.model, !cleanupBusy) { cleanupOptions = cleanupOptions.copy(model = it) }
+                    CleanupChoice("结果快照（上次测算结果）", cleanupOptions.snapshots, !cleanupBusy) { cleanupOptions = cleanupOptions.copy(snapshots = it) }
+                    cleanupError?.let {
+                        Spacer(Modifier.height(8.dp))
+                        Text("清理未完成：$it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (cleanupBusy) return@TextButton
+                        val optionsAtClick = cleanupOptions
+                        cleanupBusy = true
+                        cleanupError = null
+                        scope.launch {
+                            try {
+                                LocalDataManager.clear(context, optionsAtClick)
+                                if (optionsAtClick.model) {
+                                    provider = ""
+                                    baseUrl = ""
+                                    apiKey = ""
+                                    model = ""
+                                    persistedKey = "|||"
+                                    testOk = null
+                                    testedKey = null
+                                    testErr = null
+                                    saveState = SettingsSaveState.IDLE
+                                }
+                                if (optionsAtClick.snapshots) ChartHub.clear()
+                                showCleanup = false
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                cleanupError = "本机存储暂时不可用，请稍后重试"
+                            } finally {
+                                cleanupBusy = false
+                            }
+                        }
+                    },
+                    enabled = !cleanupBusy &&
+                        (cleanupOptions.history || cleanupOptions.inputs || cleanupOptions.model || cleanupOptions.snapshots),
+                ) { Text(if (cleanupBusy) "清理中…" else "确认清理", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCleanup = false }, enabled = !cleanupBusy) { Text("取消") }
+            },
         )
     }
 
@@ -1909,12 +2070,20 @@ fun SettingsScreen(onBack: () -> Unit, onHistory: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     scope.launch {
-                        LlmConfigStore.clearApiKey(context)
-                        apiKey = ""
-                        testOk = null
-                        testedKey = null
-                        testErr = null
-                        savedHint = false
+                        try {
+                            LlmConfigStore.clearApiKey(context)
+                            apiKey = ""
+                            persistedKey = listOf(provider, baseUrl.trim(), "", model.trim()).joinToString("|")
+                            testOk = null
+                            testedKey = null
+                            testErr = null
+                            saveState = SettingsSaveState.IDLE; saveError = null
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            saveState = SettingsSaveState.IDLE
+                            saveError = "Key 清除失败，请稍后重试"
+                        }
                     }
                     showClearKey = false
                 }) { Text("确认清除", color = MaterialTheme.colorScheme.error) }
@@ -1937,8 +2106,10 @@ private fun historyTime(t: Long): String =
 fun HistoryScreen(onBack: () -> Unit, onExplore: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val entries by remember { HistoryStore.flow(context) }.collectAsState(initial = emptyList())
+    val history by remember { HistoryStore.flow(context) }.collectAsState(initial = null)
+    val entries = (history as? HistoryState.Ready)?.entries.orEmpty()
     var showClearDialog by remember { mutableStateOf(false) }
+    var deleteId by remember { mutableStateOf<String?>(null) }
 
     Column(
         Modifier
@@ -1953,21 +2124,39 @@ fun HistoryScreen(onBack: () -> Unit, onExplore: () -> Unit) {
             Text("解读历史", style = MaterialTheme.typography.titleLarge)
         }
         Spacer(Modifier.height(12.dp))
-        if (entries.isEmpty()) {
-            SectionCard {
-                Text("还没有解读记录", style = MaterialTheme.typography.titleMedium)
+        when (val state = history) {
+            null -> SectionCard {
+                CircularProgressIndicator(Modifier.size(24.dp))
+                Spacer(Modifier.height(8.dp))
+                Text("正在读取本机记录…", style = MaterialTheme.typography.bodySmall)
+            }
+            HistoryState.Corrupt -> SectionCard {
+                Text("历史记录读取失败", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "完成一次 AI 解读后，结果会自动收进这里，方便你之后回看。",
+                    "记录文件可能已损坏。天机不会把它显示成空历史；你可以清理后重新使用。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(12.dp))
-                Button(onClick = onExplore, modifier = Modifier.fillMaxWidth()) { Text("去今日看看") }
+                Button(onClick = { showClearDialog = true }, modifier = Modifier.fillMaxWidth()) { Text("清理损坏记录") }
+            }
+            is HistoryState.Ready -> if (entries.isEmpty()) {
+                SectionCard {
+                    Text("还没有解读记录", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "完成一次 AI 解读后，结果会自动收进这里，方便你之后回看。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Button(onClick = onExplore, modifier = Modifier.fillMaxWidth()) { Text("去今日看看") }
+                }
             }
         }
         entries.forEach { e ->
-            var open by remember(e.time) { mutableStateOf(false) }
+            var open by remember(e.id) { mutableStateOf(false) }
             SectionCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -1982,6 +2171,7 @@ fun HistoryScreen(onBack: () -> Unit, onExplore: () -> Unit) {
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    TextButton(onClick = { deleteId = e.id }) { Text("删除") }
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(e.input.ifBlank { "（无输入）" }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
@@ -2004,6 +2194,23 @@ fun HistoryScreen(onBack: () -> Unit, onExplore: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("清空记录", color = MaterialTheme.colorScheme.error) }
         }
+    }
+
+    deleteId?.let { id ->
+        AlertDialog(
+            onDismissRequest = { deleteId = null },
+            title = { Text("删除这条记录？") },
+            text = { Text("删除后无法恢复，其他记录不会受影响。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch { HistoryStore.delete(context, id) }
+                    deleteId = null
+                }) { Text("确认删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteId = null }) { Text("取消") }
+            },
+        )
     }
 
     if (showClearDialog) {

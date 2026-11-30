@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -37,7 +38,9 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.tianji.app.data.AppSettingsStore
 import com.tianji.app.data.LlmConfigStore
+import com.tianji.app.data.ResultSnapshotStore
 import com.tianji.app.ui.screens.AppTabs
+import com.tianji.app.ui.screens.ChartHub
 import com.tianji.app.ui.screens.BaziScreen
 import com.tianji.app.ui.screens.FengshuiScreen
 import com.tianji.app.ui.screens.HistoryScreen
@@ -58,10 +61,13 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
         )
         setContent {
-            val themeMode by AppSettingsStore.flow(this).collectAsState(initial = "dark")
-            val dynamicColor by AppSettingsStore.dynamicColorFlow(this).collectAsState(initial = false)
-            TianjiTheme(themeMode, dynamicColor) {
-                TianjiApp()
+            val appearance by AppSettingsStore.appearanceFlow(this).collectAsState(initial = null)
+            if (appearance == null) {
+                Box(Modifier.fillMaxSize())
+            } else {
+                TianjiTheme(appearance!!.themeMode, appearance!!.dynamicColor) {
+                    TianjiApp()
+                }
             }
         }
     }
@@ -95,7 +101,13 @@ fun TianjiApp() {
     }
     val acknowledged = disclaimerAck == true
 
-    LaunchedEffect(Unit) { LlmConfigStore.migrateLegacyKey(context) }
+    LaunchedEffect(Unit) {
+        LlmConfigStore.migrateLegacyKey(context)
+        ResultSnapshotStore.flow(context).collect { loaded ->
+            loaded.onSuccess { ChartHub.restore(it) }
+                .onFailure { ChartHub.storageError = "上次结果读取失败，可重新测算或在设置中清理损坏快照" }
+        }
+    }
 
     Scaffold(
         bottomBar = {

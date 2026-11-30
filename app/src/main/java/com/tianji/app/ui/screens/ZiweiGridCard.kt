@@ -1,6 +1,7 @@
 package com.tianji.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,12 +14,24 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFontScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -33,25 +46,31 @@ import com.tianji.app.engine.ZiweiEngine
  */
 @Composable
 fun ZiweiGridCard(c: ZiweiEngine.ZiweiChart) {
-    val byBase = c.palaces.associateBy { it.baseIdx }
-    val grid = listOf(
-        listOf(6, 5, 4, 3),      // 申 未 午 巳
-        listOf(2, -1, -1, 7),    // 辰 中 | 酉
-        listOf(1, -1, -1, 8),    // 卯 中 | 戌
-        listOf(0, 11, 10, 9),    // 寅 丑 子 亥
-    )
-    val ming = c.palaceByName("命宫")!!
-    val shen = c.palaces.first { it.isShenGong }
-    SectionCard {
-        Column {
-            for ((ri, row) in grid.withIndex()) {
-                Row(Modifier.fillMaxWidth()) {
-                    for ((ci, cell) in row.withIndex()) {
-                        when {
-                            cell == -1 && ri == 1 && ci == 1 -> CenterInfo(c, ming, shen, Modifier.weight(2f).fillMaxHeight())
-                            cell == -1 -> Spacer(Modifier.weight(1f).fillMaxHeight())
-                            else -> byBase[cell]?.let { p ->
-                                PalaceCell(p, Modifier.weight(1f).aspectRatio(1f))
+    val fontScale = LocalFontScale.current
+    var selected by remember { mutableStateOf<ZiweiEngine.ZiweiPalace?>(null) }
+    if (fontScale >= 1.3f) {
+        ZiweiPalaceList(c) { selected = it }
+    } else {
+        val byBase = c.palaces.associateBy { it.baseIdx }
+        val grid = listOf(
+            listOf(6, 5, 4, 3),
+            listOf(2, -1, -1, 7),
+            listOf(1, -1, -1, 8),
+            listOf(0, 11, 10, 9),
+        )
+        val ming = c.palaceByName("命宫")!!
+        val shen = c.palaces.first { it.isShenGong }
+        SectionCard {
+            Column {
+                for ((ri, row) in grid.withIndex()) {
+                    Row(Modifier.fillMaxWidth()) {
+                        for ((ci, cell) in row.withIndex()) {
+                            when {
+                                cell == -1 && ri == 1 && ci == 1 -> CenterInfo(c, ming, shen, Modifier.weight(2f).fillMaxHeight())
+                                cell == -1 -> Spacer(Modifier.weight(1f).fillMaxHeight())
+                                else -> byBase[cell]?.let { p ->
+                                    PalaceCell(p, Modifier.weight(1f).aspectRatio(1f)) { selected = p }
+                                }
                             }
                         }
                     }
@@ -59,6 +78,84 @@ fun ZiweiGridCard(c: ZiweiEngine.ZiweiChart) {
             }
         }
     }
+    selected?.let { palace ->
+        AlertDialog(
+            onDismissRequest = { selected = null },
+            title = { Text("${palace.name} · ${palace.ganzhi}") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("大限 ${palace.daXianStart} 岁起${if (palace.isShenGong) " · 身宫" else ""}")
+                    Spacer(Modifier.height(8.dp))
+                    palace.stars.forEach { star -> StarDetail(star) }
+                    if (palace.stars.isEmpty()) {
+                        Text("此宫无星曜", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (palace.borrowedStars.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("借对宫：${palace.borrowedStars.joinToString("、")}")
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { selected = null }) { Text("知道了") } },
+        )
+    }
+}
+
+@Composable
+private fun ZiweiPalaceList(c: ZiweiEngine.ZiweiChart, onPick: (ZiweiEngine.ZiweiPalace) -> Unit) {
+    SectionCard {
+        Column {
+            Text("宫位明细", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "大字号下已切换为列表，点宫位查看完整星曜。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            c.palaces.forEachIndexed { index, palace ->
+                if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Column(
+                    Modifier.fillMaxWidth().clickable { onPick(palace) }.padding(vertical = 10.dp)
+                        .semantics(mergeDescendants = true) { contentDescription = palaceDescription(palace) },
+                ) {
+                    Text(
+                        "${palace.name} · ${palace.ganzhi} · 大限 ${palace.daXianStart} 岁起",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (palace.name == "命宫") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        palace.stars.joinToString("、") { star ->
+                            star.name + (star.brightness?.let { "($it)" } ?: "") +
+                                (star.siHua?.let { "化$it" } ?: "")
+                        }.ifEmpty { if (palace.borrowedStars.isEmpty()) "无星曜" else "借对宫：${palace.borrowedStars.joinToString("、")}" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StarDetail(star: ZiweiEngine.ZiweiStar) {
+    Text(
+        star.name + (star.brightness?.let { " · $it" } ?: "") + (star.siHua?.let { " · 化$it" } ?: ""),
+        style = MaterialTheme.typography.bodyMedium,
+    )
+}
+
+private fun palaceDescription(p: ZiweiEngine.ZiweiPalace): String = buildString {
+    append("${p.name}，${p.ganzhi}，大限${p.daXianStart}岁起")
+    if (p.isShenGong) append("，身宫")
+    if (p.stars.isNotEmpty()) {
+        append("，星曜：")
+        append(p.stars.joinToString("、") { star ->
+            star.name + (star.brightness?.let { "($it)" } ?: "") + (star.siHua?.let { "化$it" } ?: "")
+        })
+    }
+    if (p.borrowedStars.isNotEmpty()) append("，借对宫${p.borrowedStars.joinToString("、")}")
 }
 
 @Composable
@@ -94,7 +191,7 @@ private fun CenterInfo(c: ZiweiEngine.ZiweiChart, ming: ZiweiEngine.ZiweiPalace,
 }
 
 @Composable
-private fun PalaceCell(p: ZiweiEngine.ZiweiPalace, modifier: Modifier) {
+private fun PalaceCell(p: ZiweiEngine.ZiweiPalace, modifier: Modifier, onClick: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(6.dp),
         color = if (p.isShenGong) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
@@ -102,7 +199,8 @@ private fun PalaceCell(p: ZiweiEngine.ZiweiPalace, modifier: Modifier) {
             1.dp,
             if (p.name == "命宫") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
         ),
-        modifier = modifier.padding(1.dp),
+        modifier = modifier.padding(1.dp).clickable(onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = palaceDescription(p) },
     ) {
         Column(Modifier.padding(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

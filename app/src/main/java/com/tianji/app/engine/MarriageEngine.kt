@@ -1,5 +1,7 @@
 package com.tianji.app.engine
 
+import kotlinx.serialization.Serializable
+
 import java.time.LocalDate
 
 /**
@@ -82,8 +84,10 @@ object MarriageEngine {
         return (order.indexOf(a) + 1) % 5 == order.indexOf(b)
     }
 
+    @Serializable
     data class MatchFactor(val dimension: String, val weight: Int, val score: Int, val notes: List<String>)
 
+    @Serializable
     data class MatchResult(val total: Int, val band: String, val bandNote: String, val factors: List<MatchFactor>)
 
     private fun clamp(v: Int) = v.coerceIn(0, 100)
@@ -282,6 +286,7 @@ object MarriageEngine {
     // 姻缘签
     // ------------------------------------------------------------------
 
+    @Serializable
     data class Stick(val no: Int, val grade: String, val poem: String, val jieJie: String? = null, val yinyuanJie: String? = null)
 
     fun gradeOf(no: Int): String = when (no) {

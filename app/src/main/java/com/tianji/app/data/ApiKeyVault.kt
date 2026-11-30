@@ -50,4 +50,9 @@ internal object ApiKeyVault {
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
         return cipher.doFinal(ciphertext).toString(Charsets.UTF_8)
     }
+
+    @Synchronized
+    fun clear() {
+        KeyStore.getInstance(KEYSTORE).apply { load(null) }.deleteEntry(ALIAS)
+    }
 }

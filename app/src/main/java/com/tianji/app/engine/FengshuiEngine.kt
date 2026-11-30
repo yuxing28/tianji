@@ -1,5 +1,6 @@
 package com.tianji.app.engine
 
+import kotlinx.serialization.Serializable
 import java.time.LocalDate
 import kotlin.math.abs
 
@@ -147,6 +148,7 @@ object FengshuiEngine {
         return if (n == 5) (if (male) 2 else 8) else n
     }
 
+    @Serializable
     data class MinGua(
         val year: Int,        // 按立春调整后的年份
         val male: Boolean,
@@ -206,6 +208,7 @@ object FengshuiEngine {
     fun neighborMountain(m: String, step: Int): String = MOUNTAINS[Math.floorMod(mountainIndex(m) + step, 24)].toString()
 
     /** 山星或向星入中的推导过程。 */
+    @Serializable
     data class StarEntry(
         val n: Int,        // 运盘落在坐/向宫的星
         val by: String,    // 定顺逆所依之山
@@ -242,6 +245,7 @@ object FengshuiEngine {
         return StarEntry(n, by, forward, center)
     }
 
+    @Serializable
     data class FeixingChart(
         val yun: Int,
         val sit: String,
@@ -356,6 +360,7 @@ object FengshuiEngine {
     private fun palaceOfStar(chart: Map<String, Int>, n: Int): String =
         chart.entries.first { it.value == n }.key
 
+    @Serializable
     data class YearSha(
         val year: Int,
         val ganzhi: String,
@@ -389,6 +394,7 @@ object FengshuiEngine {
     // 报告（给 LLM 的风水事实）
     // ------------------------------------------------------------------
 
+    @Serializable
     data class BazhaiResult(
         val minGua: MinGua,
         val guaTable: Map<String, String>,   // 游年名 -> 方位卦

@@ -154,6 +154,9 @@ fun CompassSitSheet(
                 }
             }
             Spacer(Modifier.height(14.dp))
+            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+                Text("暂不测量，手动选择坐山")
+            }
             Button(
                 onClick = {
                     val sitDeg = (heading + 180.0) % 360.0

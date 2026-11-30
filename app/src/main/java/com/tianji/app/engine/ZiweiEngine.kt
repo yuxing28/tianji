@@ -1,5 +1,6 @@
 package com.tianji.app.engine
 
+import kotlinx.serialization.Serializable
 import java.time.LocalDate
 
 /**
@@ -226,6 +227,7 @@ object ZiweiEngine {
     // 数据模型
     // ------------------------------------------------------------------
 
+    @Serializable
     data class ZiweiStar(
         val name: String,
         val type: String,          // major / lucky / sha / minor
@@ -233,6 +235,7 @@ object ZiweiEngine {
         val siHua: String? = null,
     )
 
+    @Serializable
     data class ZiweiPalace(
         val baseIdx: Int,          // 寅基索引 0-11（寅=0）
         val stemIdx: Int,          // 宫干索引 0-9
@@ -248,6 +251,7 @@ object ZiweiEngine {
         val branchIdx: Int get() = mod12(baseIdx + 2) // 寅基0 → 地支寅(2)
     }
 
+    @Serializable
     data class ZiweiChart(
         val solarText: String,
         val lunarText: String,

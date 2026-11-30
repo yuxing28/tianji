@@ -3,9 +3,11 @@ package com.tianji.app.llm
 import com.tianji.app.data.LlmConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -91,6 +93,7 @@ enum class LlmErrorKind {
     UPSTREAM,
     PROTOCOL,
     EMPTY,
+    TIMEOUT,
     CANCELLED,
 }
 
@@ -101,12 +104,18 @@ class LlmException(
 ) : IOException(message, cause)
 
 internal val LlmErrorKind.retryable: Boolean
-    get() = this == LlmErrorKind.TRANSIENT || this == LlmErrorKind.RATE_LIMIT || this == LlmErrorKind.UPSTREAM
+    get() = this == LlmErrorKind.TRANSIENT || this == LlmErrorKind.RATE_LIMIT ||
+        this == LlmErrorKind.UPSTREAM || this == LlmErrorKind.TIMEOUT
 
 object LlmClient {
+    internal const val FIRST_EVENT_TIMEOUT_MS = 30_000L
+    internal const val TOTAL_TIMEOUT_MS = 60_000L
+    internal const val TEST_TIMEOUT_MS = 30_000L
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(300, TimeUnit.SECONDS)
+        .readTimeout(FIRST_EVENT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .callTimeout(TOTAL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         // 部分网关对 HTTP/2 的 SSE 流式响应支持不佳（连接被提前正常关闭），强制 1.1
         .protocols(listOf(Protocol.HTTP_1_1))
         .build()
@@ -127,83 +136,93 @@ object LlmClient {
         onDelta: suspend (String) -> Unit,
         onReasoning: suspend (String) -> Unit = {},
     ): Result<String> = withContext(Dispatchers.IO) {
-        var delivered = false
-        val countedOnDelta: suspend (String) -> Unit = {
-            delivered = true
-            onDelta(it)
-        }
-        suspend fun attempt(): Result<String> = try {
-            config.validationError()?.let { throw LlmException(LlmErrorKind.CONFIG, it) }
-            val output = if (config.isAnthropic) {
-                streamAnthropic(config, system, prompt, countedOnDelta, onReasoning)
-            } else {
-                streamOpenAI(config, system, prompt, countedOnDelta, onReasoning)
-            }
-            if (output.isBlank()) throw LlmException(LlmErrorKind.EMPTY, "模型未返回正文")
-            Result.success(output)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: LlmException) {
-            Result.failure(e)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        try {
+            withTimeout(TOTAL_TIMEOUT_MS) {
+                var delivered = false
+                val countedOnDelta: suspend (String) -> Unit = {
+                    delivered = true
+                    onDelta(it)
+                }
+                suspend fun attempt(): Result<String> = try {
+                    config.validationError()?.let { throw LlmException(LlmErrorKind.CONFIG, it) }
+                    val output = if (config.isAnthropic) {
+                        streamAnthropic(config, system, prompt, countedOnDelta, onReasoning)
+                    } else {
+                        streamOpenAI(config, system, prompt, countedOnDelta, onReasoning)
+                    }
+                    if (output.isBlank()) throw LlmException(LlmErrorKind.EMPTY, "模型未返回正文")
+                    Result.success(output)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: LlmException) {
+                    Result.failure(e)
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
 
-        val first = attempt()
-        val error = first.exceptionOrNull()
-        val shouldRetry = when (error) {
-            is LlmException -> error.kind.retryable
-            is IOException -> true
-            else -> false
-        }
-        if (first.isSuccess || delivered || !shouldRetry) first else {
-            delay(500)
-            attempt()
+                val first = attempt()
+                val error = first.exceptionOrNull()
+                val shouldRetry = when (error) {
+                    is LlmException -> error.kind.retryable
+                    is IOException -> true
+                    else -> false
+                }
+                if (first.isSuccess || delivered || !shouldRetry) first else {
+                    delay(500)
+                    attempt()
+                }
+            }
+        } catch (e: TimeoutCancellationException) {
+            Result.failure(LlmException(LlmErrorKind.TIMEOUT, "解读超过 60 秒，请稍后重试"))
         }
     }
 
     /** 探活：发一条极小请求，成功返回耗时毫秒。 */
     suspend fun test(config: LlmConfig): Result<Long> = withContext(Dispatchers.IO) {
         try {
-            config.validationError()?.let { throw LlmException(LlmErrorKind.CONFIG, it) }
-            val t0 = System.currentTimeMillis()
-            val content = if (config.isAnthropic) {
-                val body = json.encodeToString(
-                    AnthroRequest(
-                        model = config.model.trim(),
-                        maxTokens = 64,
-                        messages = listOf(ChatMessage("user", "回复：OK")),
-                        stream = false,
-                    ),
-                )
-                val request = Request.Builder()
-                    .url(config.baseUrl.trimEnd('/') + "/messages")
-                    .header("x-api-key", config.apiKey.trim())
-                    .header("anthropic-version", "2023-06-01")
-                    .post(body.toRequestBody(mediaType))
-                    .build()
-                val resp = execute(request)
-                json.decodeFromString<AnthroResponse>(resp)
-                    .content.firstOrNull { it.type == "text" }?.text.orEmpty()
-            } else {
-                val body = json.encodeToString(
-                    ChatRequest(
-                        model = config.model.trim(),
-                        messages = listOf(ChatMessage("user", "回复：OK")),
-                        stream = false,
-                    ),
-                )
-                val request = Request.Builder()
-                    .url(config.baseUrl.trimEnd('/') + "/chat/completions")
-                    .header("Authorization", "Bearer ${config.apiKey.trim()}")
-                    .post(body.toRequestBody(mediaType))
-                    .build()
-                val resp = execute(request)
-                json.decodeFromString<ChatResponse>(resp)
-                    .choices.firstOrNull()?.message?.content.orEmpty()
+            withTimeout(TEST_TIMEOUT_MS) {
+                config.validationError()?.let { throw LlmException(LlmErrorKind.CONFIG, it) }
+                val t0 = System.currentTimeMillis()
+                val content = if (config.isAnthropic) {
+                    val body = json.encodeToString(
+                        AnthroRequest(
+                            model = config.model.trim(),
+                            maxTokens = 64,
+                            messages = listOf(ChatMessage("user", "回复：OK")),
+                            stream = false,
+                        ),
+                    )
+                    val request = Request.Builder()
+                        .url(config.baseUrl.trimEnd('/') + "/messages")
+                        .header("x-api-key", config.apiKey.trim())
+                        .header("anthropic-version", "2023-06-01")
+                        .post(body.toRequestBody(mediaType))
+                        .build()
+                    val resp = execute(request)
+                    json.decodeFromString<AnthroResponse>(resp)
+                        .content.firstOrNull { it.type == "text" }?.text.orEmpty()
+                } else {
+                    val body = json.encodeToString(
+                        ChatRequest(
+                            model = config.model.trim(),
+                            messages = listOf(ChatMessage("user", "回复：OK")),
+                            stream = false,
+                        ),
+                    )
+                    val request = Request.Builder()
+                        .url(config.baseUrl.trimEnd('/') + "/chat/completions")
+                        .header("Authorization", "Bearer ${config.apiKey.trim()}")
+                        .post(body.toRequestBody(mediaType))
+                        .build()
+                    val resp = execute(request)
+                    json.decodeFromString<ChatResponse>(resp)
+                        .choices.firstOrNull()?.message?.content.orEmpty()
+                }
+                if (content.isBlank()) throw LlmException(LlmErrorKind.EMPTY, "模型未返回内容，请检查模型名")
+                Result.success(System.currentTimeMillis() - t0)
             }
-            if (content.isBlank()) throw LlmException(LlmErrorKind.EMPTY, "模型未返回内容，请检查模型名")
-            Result.success(System.currentTimeMillis() - t0)
+        } catch (e: TimeoutCancellationException) {
+            Result.failure(LlmException(LlmErrorKind.TIMEOUT, "连接测试超过 30 秒，请稍后重试"))
         } catch (e: CancellationException) {
             throw e
         } catch (e: LlmException) {
@@ -249,8 +268,11 @@ object LlmClient {
             val source = response.body?.source()
                 ?: throw LlmException(LlmErrorKind.PROTOCOL, "模型返回了空响应")
             val full = StringBuilder()
+            val startedAt = System.nanoTime()
+            var receivedFirstEvent = false
             while (true) {
                 val line = source.readUtf8Line() ?: break
+                ensureFirstEvent(startedAt, receivedFirstEvent)
                 if (!line.startsWith("data:")) continue
                 val data = line.removePrefix("data:").trim()
                 if (data == "[DONE]") break
@@ -261,9 +283,11 @@ object LlmClient {
                     throw LlmException(LlmErrorKind.PROTOCOL, "模型返回内容格式异常", e)
                 }
                 if (!delta?.content.isNullOrEmpty()) {
+                    receivedFirstEvent = true
                     full.append(delta!!.content)
                     onDelta(delta.content)
                 } else if (!delta?.reasoningContent.isNullOrEmpty()) {
+                    receivedFirstEvent = true
                     onReasoning(delta!!.reasoningContent)
                 }
             }
@@ -298,8 +322,11 @@ object LlmClient {
             val source = response.body?.source()
                 ?: throw LlmException(LlmErrorKind.PROTOCOL, "模型返回了空响应")
             val full = StringBuilder()
+            val startedAt = System.nanoTime()
+            var receivedFirstEvent = false
             while (true) {
                 val line = source.readUtf8Line() ?: break
+                ensureFirstEvent(startedAt, receivedFirstEvent)
                 if (!line.startsWith("data:")) continue
                 val data = line.removePrefix("data:").trim()
                 if (data.isEmpty()) continue
@@ -312,9 +339,11 @@ object LlmClient {
                     "content_block_delta" -> {
                         val d = event.delta
                         if (!d?.text.isNullOrEmpty()) {
+                            receivedFirstEvent = true
                             full.append(d!!.text)
                             onDelta(d.text)
                         } else if (!d?.thinking.isNullOrEmpty()) {
+                            receivedFirstEvent = true
                             onReasoning(d!!.thinking)
                         }
                     }
@@ -323,6 +352,12 @@ object LlmClient {
                 }
             }
             return full.toString()
+        }
+    }
+
+    private fun ensureFirstEvent(startedAt: Long, received: Boolean) {
+        if (!received && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt) >= FIRST_EVENT_TIMEOUT_MS) {
+            throw LlmException(LlmErrorKind.TIMEOUT, "模型 30 秒内未返回内容，请稍后重试")
         }
     }
 
@@ -361,6 +396,7 @@ object LlmClient {
             LlmErrorKind.UPSTREAM -> "模型服务返回错误，请稍后重试"
             LlmErrorKind.PROTOCOL -> "模型返回格式异常，请检查接口是否兼容"
             LlmErrorKind.EMPTY -> "模型未返回正文，请重试或更换模型"
+            LlmErrorKind.TIMEOUT -> "请求超时，请检查网络或稍后重试"
             LlmErrorKind.CANCELLED -> "已停止生成，已生成内容会保留"
         }
         is CancellationException -> "已停止生成"

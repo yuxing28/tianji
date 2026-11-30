@@ -1,5 +1,6 @@
 package com.tianji.app.engine
 
+import kotlinx.serialization.Serializable
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -590,9 +591,11 @@ object BaziEngine {
     // 排盘
     // ------------------------------------------------------------------
 
+    @Serializable
     data class Pillar(val gan: String, val zhi: String, val shishen: String, val canggan: String)
+    @Serializable
     data class DayunRow(val seq: String, val ages: String, val gz: String)
-
+    @Serializable
     data class BaziResult(
         val solarText: String,
         val lunarText: String,

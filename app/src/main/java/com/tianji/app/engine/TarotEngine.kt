@@ -1,5 +1,6 @@
 package com.tianji.app.engine
 
+import kotlinx.serialization.Serializable
 import java.security.SecureRandom
 import java.time.LocalTime
 import kotlin.random.Random
@@ -98,8 +99,10 @@ object TarotEngine {
         return s xor (System.nanoTime() * 31L) xor question.fold(1125899906842597L) { acc, c -> acc * 31 + c.code }
     }
 
+    @Serializable
     data class DrawnCard(val position: String, val card: String, val orientation: String, val isMajor: Boolean)
 
+    @Serializable
     data class DrawResult(
         val seed: Long,
         val spreadKey: String,

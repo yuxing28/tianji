@@ -1,7 +1,9 @@
 package com.tianji.app.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LlmConfigTest {
@@ -45,6 +47,13 @@ class LlmConfigTest {
             "API 地址不应包含查询参数或片段",
             valid.copy(baseUrl = "https://api.example.com/v1#chat").validationError(),
         )
+    }
+
+    @Test
+    fun acceptsUppercaseSchemeAndUsesFullValidationForConfiguredState() {
+        assertNull(valid.copy(baseUrl = "HTTPS://api.example.com/v1").validationError())
+        assertTrue(valid.isConfigured)
+        assertFalse(valid.copy(apiKey = "").isConfigured)
     }
 
     @Test

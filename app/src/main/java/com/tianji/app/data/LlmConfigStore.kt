@@ -18,7 +18,7 @@ data class LlmConfig(
     val model: String = "",
     val provider: String = "",
 ) {
-    val isConfigured: Boolean get() = baseUrl.isNotBlank() && apiKey.isNotBlank() && model.isNotBlank()
+    val isConfigured: Boolean get() = validationError() == null
     val isAnthropic: Boolean get() = provider == "anthropic"
 
     fun validationError(): String? {
@@ -31,7 +31,7 @@ data class LlmConfig(
     fun baseUrlValidationError(): String? {
         if (baseUrl.isBlank()) return "请先填写 API 地址"
         val uri = runCatching { URI(baseUrl.trim()) }.getOrNull() ?: return "API 地址格式不正确"
-        if (uri.scheme != "https" && uri.scheme != "http") return "API 地址只支持 http 或 https"
+        if (uri.scheme?.lowercase() !in setOf("https", "http")) return "API 地址只支持 http 或 https"
         if (uri.host.isNullOrBlank()) return "API 地址缺少有效域名"
         if (!uri.userInfo.isNullOrBlank()) return "API 地址不应包含账号信息"
         if (uri.rawQuery != null || uri.rawFragment != null) return "API 地址不应包含查询参数或片段"
@@ -104,15 +104,30 @@ object LlmConfigStore {
             p.remove(KEY_API_KEY_IV)
         }
     }
+
+    suspend fun clearAll(context: Context) {
+        context.dataStore.edit { p ->
+            listOf(
+                KEY_BASE_URL, KEY_API_KEY, KEY_API_KEY_CIPHER, KEY_API_KEY_IV, KEY_MODEL, KEY_PROVIDER,
+            ).forEach { p.remove(it) }
+        }
+    }
 }
 
 object AppSettingsStore {
+    data class Appearance(val themeMode: String, val dynamicColor: Boolean)
+
     private val KEY_THEME = stringPreferencesKey("theme_mode")
     private val KEY_DYNAMIC_COLOR = androidx.datastore.preferences.core.booleanPreferencesKey("dynamic_color")
     private val KEY_DISCLAIMER_ACK = androidx.datastore.preferences.core.booleanPreferencesKey("disclaimer_ack")
 
     fun flow(context: Context): Flow<String> =
         context.dataStore.data.map { p -> p[KEY_THEME] ?: "dark" }
+
+    fun appearanceFlow(context: Context): Flow<Appearance> =
+        context.dataStore.data.map { p ->
+            Appearance(p[KEY_THEME] ?: "dark", p[KEY_DYNAMIC_COLOR] ?: false)
+        }
 
     suspend fun save(context: Context, mode: String) {
         context.dataStore.edit { p -> p[KEY_THEME] = mode }
@@ -149,6 +164,12 @@ object InputMemoryStore {
     suspend fun save(context: Context, field: String, value: String) {
         context.dataStore.edit { p ->
             if (value.isBlank()) p.remove(key(field)) else p[key(field)] = value
+        }
+    }
+
+    suspend fun clearAll(context: Context) {
+        context.dataStore.edit { p ->
+            p.asMap().keys.filter { it.name.startsWith("memo_") }.forEach { p.remove(it) }
         }
     }
 }
