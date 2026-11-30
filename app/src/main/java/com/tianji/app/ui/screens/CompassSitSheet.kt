@@ -78,7 +78,9 @@ fun CompassSitSheet(
             val orientation = FloatArray(3)
             override fun onSensorChanged(event: SensorEvent) {
                 if (event.sensor.type != Sensor.TYPE_ROTATION_VECTOR) return
-                if (!SensorManager.getRotationMatrixFromVector(rotation, event.values)) return
+                rotation.fill(Float.NaN)
+                SensorManager.getRotationMatrixFromVector(rotation, event.values)
+                if (rotation.any { !it.isFinite() }) return
                 SensorManager.getOrientation(rotation, orientation)
                 var deg = Math.toDegrees(orientation[0].toDouble())
                 deg = (deg % 360.0 + 360.0) % 360.0
