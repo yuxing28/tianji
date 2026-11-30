@@ -14,8 +14,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
       - name: Run engine unit tests
         run: ./gradlew :app:testDebugUnitTest --console=plain
       - name: Upload test reports on failure
