@@ -103,6 +103,7 @@ object LlmConfigStore {
             p.remove(KEY_API_KEY_CIPHER)
             p.remove(KEY_API_KEY_IV)
         }
+        ApiKeyVault.clear()
     }
 
     suspend fun clearAll(context: Context) {
