@@ -55,3 +55,19 @@
 ## 6. 页面级覆盖
 
 暂无。后续按页面在 `pages/<page>.md` 中覆盖。
+
+## 7. 动效纪律（v2.1 增补，依据 ZCode motion 纪律 + Material 3 motion tokens）
+
+**总纲：动效只服务五类状态变化**——进出（结果卡入场）、等待（摇签/翻牌/解读流式）、直接操纵（翻牌点击）、连续性、状态反馈。不在类内的一律不进产品；装饰性漂浮光效明确禁止。
+
+**数值表（motion 4/10）**：
+| 动效 | 时长 | 缓动 | 备注 |
+|---|---|---|---|
+| 结果卡入场（Reveal） | 240ms | FastOutSlowIn（ease-out） | 淡入 + 12dp 轻位移；首帧偏移 40ms，按序错峰 60ms/项，总错峰封顶 400ms |
+| 塔罗翻牌 | 550ms | FastOutSlowIn | 错峰 130ms/张；翻转轴 cameraDistance 24×density |
+| 摇签筒 | 90ms 往复 | Linear | ±7°，1.5s 后出签 |
+| 退场/消失 | ≤ 入场一半 | — | 同元素退出比进入快（不对称原则） |
+
+**reduced-motion**：系统动画时长缩放为 0（`ANIMATOR_DURATION_SCALE=0`）时，所有动效直接渲染终态（`Reveal` 不包动画、翻牌 `snap()`、摇签不旋转只保留出签延迟）。入口：`Common.kt` 的 `rememberReducedMotion()`。
+
+**禁**：入场用 ease-in（迟钝）、退场用 ease-out（拖沓）、t=0 起跳（似跳剪）、所有元素同方向同速进场。

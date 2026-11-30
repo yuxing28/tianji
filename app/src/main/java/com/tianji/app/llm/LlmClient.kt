@@ -86,6 +86,8 @@ object LlmClient {
     /**
      * 流式调用。OpenAI 兼容走 /chat/completions（baseUrl 需含 /v1 或类似版本路径）；
      * Anthropic 走 /messages（baseUrl 需含 /v1）。
+     * PRD 约定失败重试 1 次：仅在尚未向 UI 吐出任何正文时才重试，
+     * 避免流中途断开后重发导致解读内容重复。
      */
     suspend fun stream(
         config: LlmConfig,
@@ -94,11 +96,17 @@ object LlmClient {
         onDelta: (String) -> Unit,
         onReasoning: (String) -> Unit = {},
     ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            require(config.isConfigured) { "LLM 未配置" }
-            if (config.isAnthropic) streamAnthropic(config, system, prompt, onDelta, onReasoning)
-            else streamOpenAI(config, system, prompt, onDelta, onReasoning)
+        var delivered = false
+        val countedOnDelta: (String) -> Unit = { delivered = true; onDelta(it) }
+        val attempt = {
+            runCatching {
+                require(config.isConfigured) { "LLM 未配置" }
+                if (config.isAnthropic) streamAnthropic(config, system, prompt, countedOnDelta, onReasoning)
+                else streamOpenAI(config, system, prompt, countedOnDelta, onReasoning)
+            }
         }
+        val first = attempt()
+        if (first.isSuccess || delivered) first else attempt()
     }
 
     /** 探活：发一条极小请求，成功返回耗时毫秒。 */
@@ -265,6 +273,29 @@ object LlmClient {
         if (!response.isSuccessful) {
             val detail = response.body?.string()?.take(200) ?: ""
             throw IOException("HTTP ${response.code}${if (detail.isNotBlank()) "：$detail" else ""}")
+        }
+    }
+
+    /**
+     * 错误按「kind」分类成用户可行动的文案（参考错误目录三分法：按语义处置，不按文案猜）。
+     * UI 层只消费这个映射，不自行解析异常字符串。
+     */
+    fun friendlyError(t: Throwable): String = when (t) {
+        is java.net.SocketTimeoutException -> "连接超时，请检查网络或稍后再试"
+        is IOException -> if (t.message?.startsWith("HTTP ") == true) friendlyError(t.message) else "网络异常，请检查网络后重试"
+        else -> friendlyError(t.message)
+    }
+
+    fun friendlyError(message: String?): String {
+        val msg = message ?: return "未知错误"
+        return when {
+            msg.startsWith("HTTP 401") || msg.startsWith("HTTP 403") -> "密钥无效或无权限，请检查 API Key"
+            msg.startsWith("HTTP 404") -> "接口地址不存在，请检查 API 地址是否含版本路径（如 /v1）"
+            msg.startsWith("HTTP 429") -> "请求太频繁或额度不足，请稍后再试"
+            msg.startsWith("HTTP 5") -> "服务商暂时不可用，请稍后再试"
+            msg.startsWith("HTTP ") -> "请求被拒绝：${msg.substringAfter("：", missingDelimiterValue = "").ifBlank { msg }}"
+            msg == "LLM 未配置" || msg.startsWith("请先填好") || msg.startsWith("模型未返回") -> msg
+            else -> msg.ifBlank { "未知错误" }
         }
     }
 }

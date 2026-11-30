@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
@@ -49,8 +50,8 @@ private val InkColors = darkColorScheme(
     surfaceContainer = Color(0xFF17191C),
     surfaceContainerHigh = Color(0xFF1E2126),
     surfaceContainerHighest = Color(0xFF25282C),
-    outline = InkOutline,
-    outlineVariant = InkOutline,
+    outline = Color.White.copy(alpha = 0.10f),
+    outlineVariant = Color.White.copy(alpha = 0.07f),
     error = InkError,
     onError = InkOnPrimary,
     inverseSurface = Color(0xFFE8EAED),
@@ -58,16 +59,16 @@ private val InkColors = darkColorScheme(
     inversePrimary = Color(0xFF2E6F76),
 )
 
-// 纸（浅色）：暖白底 + 同一青玉色；容器色全部走青绿系，替代 Material 默认的紫色系
-val PaperBackground = Color(0xFFF7F8F7)
-val PaperSurface = Color(0xFFFFFFFF)
-val PaperSurface2 = Color(0xFFEDF0F0)
-val PaperForeground = Color(0xFF191C1E)
-val PaperMuted = Color(0xFF596065)
+// 纸（浅色）：宣纸米白底 + 墨字 + 暖灰细线；同一青玉色。不跟随系统，默认墨色（移动端独立主题，T3 口径）
+val PaperBackground = Color(0xFFF5F1E8)
+val PaperSurface = Color(0xFFFDFBF5)
+val PaperSurface2 = Color(0xFFEEE9DD)
+val PaperForeground = Color(0xFF26282B)
+val PaperMuted = Color(0xFF6B6E70)
 val PaperPrimary = Color(0xFF2E6F76)
 val PaperOnPrimary = Color(0xFFFFFFFF)
-val PaperSecondary = Color(0xFFDCE4E4)
-val PaperOutline = Color(0xFFD3D9DA)
+val PaperSecondary = Color(0xFFE2DCCE)
+val PaperOutline = Color(0xFFD8D2C2)
 val PaperError = Color(0xFFA93B2C)
 
 private val PaperColors = lightColorScheme(
@@ -77,9 +78,9 @@ private val PaperColors = lightColorScheme(
     onPrimaryContainer = Color(0xFF062F34),
     secondary = PaperSecondary,
     onSecondary = PaperForeground,
-    secondaryContainer = Color(0xFFD8EAEA),
+    secondaryContainer = Color(0xFFE7E2D5),
     onSecondaryContainer = Color(0xFF0E3236),
-    tertiaryContainer = Color(0xFFD8EAEA),
+    tertiaryContainer = Color(0xFFE7E2D5),
     onTertiaryContainer = Color(0xFF0E3236),
     background = PaperBackground,
     onBackground = PaperForeground,
@@ -87,11 +88,11 @@ private val PaperColors = lightColorScheme(
     onSurface = PaperForeground,
     surfaceVariant = PaperSurface2,
     onSurfaceVariant = PaperMuted,
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF4F6F6),
-    surfaceContainer = Color(0xFFEFF2F1),
-    surfaceContainerHigh = Color(0xFFE9EDEC),
-    surfaceContainerHighest = Color(0xFFE3E7E7),
+    surfaceContainerLowest = Color(0xFFFFFEFA),
+    surfaceContainerLow = Color(0xFFFAF7EF),
+    surfaceContainer = Color(0xFFF6F2E9),
+    surfaceContainerHigh = Color(0xFFF1ECE1),
+    surfaceContainerHighest = Color(0xFFECE6D8),
     outline = PaperOutline,
     outlineVariant = PaperOutline,
     error = PaperError,
@@ -101,17 +102,29 @@ private val PaperColors = lightColorScheme(
     inversePrimary = Color(0xFF8FC7CC),
 )
 
+// 编辑式层级（craft/typography）：display 用衬线（宋体气质 = 墨的人格化）、
+// 字重三档制（400 读 / 500 强调 / 600 宣告），层级靠尺度与留白不靠加粗。
 private val TianjiTypography = Typography().run {
     copy(
         headlineMedium = TextStyle(
-            fontWeight = FontWeight.SemiBold,
+            fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.Medium,
             fontSize = 28.sp,
-            letterSpacing = 2.4.sp,
+            letterSpacing = 2.sp,
+        ),
+        headlineLarge = TextStyle(
+            fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.Medium,
+            fontSize = 32.sp,
         ),
         titleLarge = TextStyle(
+            fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.Medium,
+            fontSize = 22.sp,
+        ),
+        titleMedium = TextStyle(
             fontWeight = FontWeight.SemiBold,
-            fontSize = 20.sp,
-            letterSpacing = 0.8.sp,
+            fontSize = 16.sp,
         ),
         labelSmall = TextStyle(
             fontWeight = FontWeight.Normal,

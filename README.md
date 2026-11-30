@@ -2,14 +2,15 @@
 
 > 把 Agent 时代的玄学能力，带给普通手机用户的 Android AI 应用。
 
-开源社区里的八字、塔罗、风水等玄学 AI 能力，大多以"装进 Claude Code 的技能"形态存在，普通用户用不上；现有网页竞品又只做单点。**天机把「今日 · 八字 · 姻缘 · 塔罗 · 风水」五件套做成一个原生 Android App**——本地引擎保证排盘确定性，LLM 只负责解读，10 秒出结果，有氛围感、值得截图分享。
+开源社区里的八字、塔罗、风水等玄学 AI 能力，大多以"装进 Claude Code 的技能"形态存在，普通用户用不上；现有网页竞品又只做单点。**天机把「今日 · 八字 · 紫微 · 姻缘 · 塔罗 · 风水」六件套做成一个原生 Android App**——本地引擎保证排盘确定性，LLM 只负责解读，10 秒出结果，有氛围感、值得截图分享。
 
 ## 功能模块
 
 | 模块 | 输入 | 本地确定性计算 | LLM 解读 |
 |---|---|---|---|
-| 今日 | 无 | 每日签句 + 黄历摘要 | 每日一言 |
-| 八字 | 阳历/农历生日 + 时辰 + 性别 | 四柱、五行、十神、大运流年 | 日主强弱、格局、事业感情建议 |
+| 今日 | 无 | 每日签句 + 黄历摘要（建除/冲煞/月破/岁破） | 每日一言 |
+| 八字 | 阳历/农历生日 + 时辰 + 性别（+可选经度真太阳时） | 四柱、五行、十神、大运流年、神煞 | 日主强弱、格局、事业感情建议 |
+| 紫微 | 阳历/农历生日 + 时辰（必填）+ 性别 | 十二宫、主星亮度（全书口径）、生年四化、大限、空宫借星 | 命宫定性、事业财帛感情、大限主题 |
 | 姻缘 | 双方信息 / 摇签筒 | 八字合婚打分 / 抽 100 签 | 合婚报告 / 签诗解签 |
 | 塔罗 | 问题 + 牌阵（单张/三张/凯尔特十字） | 抽牌 + 正逆位 | 牌义 + 牌阵叙事 |
 | 风水 | 朝向 + 入住年份 + 户型要点 | 玄空飞星盘 + 八宅吉凶位 | 旺位凶位与布局建议 |
@@ -42,13 +43,15 @@
 
 ```
 app/src/main/java/com/tianji/app/
-├── engine/          # 本地确定性引擎：BaziEngine / MarriageEngine / TarotEngine / FengshuiEngine
-├── llm/             # LlmClient：OpenAI 兼容 / Anthropic 双协议客户端
-├── data/            # LlmConfigStore / HistoryStore / LlmPresets（7 家厂商预设）
-└── ui/              # Compose 屏幕、通用组件、主题
-app/src/test/        # 四大引擎单元测试
-docs/                # PRD 与排盘参考资料
-design-system/       # 视觉设计系统（MASTER.md）
+├── engine/          # 本地确定性引擎：BaziEngine（含真太阳时）/ ZiweiEngine / MarriageEngine / TarotEngine / FengshuiEngine / AlmanacEngine
+├── llm/             # LlmClient：OpenAI 兼容 / Anthropic 双协议客户端（错误分型、失败重试）
+├── data/            # LlmConfigStore / HistoryStore / LlmPresets / InputMemoryStore（输入记忆）
+└── ui/              # Compose 屏幕、通用组件（日期选择/农历输入/结论金句/入场动效）、主题
+app/src/test/        # 引擎单元测试（含黄历锚点与紫微金标准盘）
+.github/workflows/   # CI：push/PR 自动跑引擎单测
+docs/                # PRD 与排盘参考资料（_upstream/ 为 MIT 上游参考，不入库）
+design-system/       # 视觉设计系统（MASTER.md，含动效纪律）
+AGENTS.md            # AI/开发者协作规范
 ```
 
 ## 本地构建
@@ -62,7 +65,7 @@ cd tianji
 
 ## LLM 接入
 
-设置页内置 7 家预设：讯飞星火、DeepSeek、通义千问、Kimi、智谱、OpenAI 兼容、Anthropic。也可自定义任意 OpenAI 兼容端点 + API Key + 模型名。解读请求 = 模块知识库 + 排盘结构化 JSON 作为上下文。
+设置页内置 17 家预设（口径对齐 ZCode 服务商协议矩阵）：讯飞星火、DeepSeek、通义千问、Kimi、智谱、天翼星辰、MiniMax、火山方舟·豆包、腾讯混元、硅基流动、OpenRouter、Z.ai、OpenAI 兼容、Anthropic 及各家 Anthropic 兼容端点。也可自定义任意 OpenAI 兼容端点 + API Key + 模型名。解读请求 = 模块知识库 + 排盘结构化 JSON 作为上下文。密钥仅存本机，代码与仓库不含任何密钥。
 
 ## 文档
 

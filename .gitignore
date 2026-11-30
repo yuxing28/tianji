@@ -31,3 +31,5 @@ docs/reference/_upstream/
 # Python 缓存
 __pycache__/
 *.pyc
+# 逆向参考资产库（独立仓库，仅本地参考，不入库）
+workbuddy-experts/

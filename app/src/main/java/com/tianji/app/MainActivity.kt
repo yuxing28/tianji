@@ -12,16 +12,21 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Style
+import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -36,7 +41,9 @@ import com.tianji.app.ui.screens.MarriageScreen
 import com.tianji.app.ui.screens.SettingsScreen
 import com.tianji.app.ui.screens.TarotScreen
 import com.tianji.app.ui.screens.TodayScreen
+import com.tianji.app.ui.screens.ZiweiScreen
 import com.tianji.app.ui.theme.TianjiTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,7 +53,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
         )
         setContent {
-            val themeMode by AppSettingsStore.flow(this).collectAsState(initial = "system")
+            val themeMode by AppSettingsStore.flow(this).collectAsState(initial = "dark")
             val dynamicColor by AppSettingsStore.dynamicColorFlow(this).collectAsState(initial = false)
             TianjiTheme(themeMode, dynamicColor) {
                 TianjiApp()
@@ -60,6 +67,7 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 private val tabs = listOf(
     Tab("today", "今日", Icons.Filled.Home),
     Tab("bazi", "八字", Icons.Filled.GridView),
+    Tab("ziwei", "紫微", Icons.Filled.ThumbUp),
     Tab("marriage", "姻缘", Icons.Filled.FavoriteBorder),
     Tab("tarot", "塔罗", Icons.Filled.Style),
     Tab("fengshui", "风水", Icons.Filled.Explore),
@@ -72,6 +80,10 @@ fun TianjiApp() {
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val disclaimerAck by AppSettingsStore.disclaimerAckFlow(context).collectAsState(initial = true)
 
     Scaffold(
         bottomBar = {
@@ -128,12 +140,15 @@ fun TianjiApp() {
                 TodayScreen(
                     onSettings = { navController.navigate("settings") },
                     onBazi = { navController.navigate("bazi") },
+                    onZiwei = { navController.navigate("ziwei") },
                     onMarriage = { navController.navigate("marriage") },
                     onTarot = { navController.navigate("tarot") },
                     onFengshui = { navController.navigate("fengshui") },
+                    onHistory = { navController.navigate("history") },
                 )
             }
             composable("bazi") { BaziScreen(onGoSettings = { navController.navigate("settings") }) }
+            composable("ziwei") { ZiweiScreen(onGoSettings = { navController.navigate("settings") }) }
             composable("marriage") { MarriageScreen(onGoSettings = { navController.navigate("settings") }) }
             composable("tarot") { TarotScreen(onGoSettings = { navController.navigate("settings") }) }
             composable("fengshui") { FengshuiScreen(onGoSettings = { navController.navigate("settings") }) }
@@ -145,5 +160,27 @@ fun TianjiApp() {
             }
             composable("history") { HistoryScreen(onBack = { navController.popBackStack() }) }
         }
+    }
+
+    // PRD 非功能要求：免责声明首次启动展示一次。只有显式确认才放行，无「跳过」路径。
+    if (!disclaimerAck) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("使用须知") },
+            text = {
+                Text(
+                    "天机的排盘由本地引擎计算，解读由 AI 生成，所有内容仅供娱乐参考，" +
+                        "不构成医疗、法律、财务等任何专业建议，也不用于重大决策。" +
+                        "\n\n如有困扰，找身边信任的人、专业医生或拨打全国心理援助热线 12356，" +
+                        "比任何解读都可靠。" +
+                        "\n\n出生信息与解读记录只保存在你的手机上。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { scope.launch { AppSettingsStore.saveDisclaimerAck(context) } }) {
+                    Text("已了解，继续")
+                }
+            },
+        )
     }
 }

@@ -275,6 +275,18 @@ object BaziEngine {
     fun solarTermLocalDate(year: Int, longitude: Double): LocalDate =
         jdTTToBeijing(solarTermJd(year, longitude)).toLocalDate()
 
+    /** 某公历日所在节气月的地支（月建，建除十二神推算用），以十二节分月，与月柱同口径。 */
+    fun monthZhiAt(date: LocalDate): String {
+        val noon = beijing(date.year, date.monthValue, date.dayOfMonth, 12, 0)
+        val events = jieEventsAround(date.year)
+        var cur: JieEvent? = null
+        for (ev in events) {
+            if (!ev.dt.isAfter(noon)) cur = ev else break
+        }
+        val c = cur ?: throw IllegalArgumentException("找不到该日期所在节气")
+        return ZHI[c.zhiIndex].toString()
+    }
+
     private data class JieEvent(val dt: ZonedDateTime, val name: String, val zhiIndex: Int, val lon: Double, val year: Int)
 
     private fun jieEventsAround(year: Int): List<JieEvent> {
@@ -452,6 +464,10 @@ object BaziEngine {
         }
         return found.start.plusDays((ld - 1).toLong())
     }
+
+    /** 某农历年的闰月是几月（该年无闰月返回 0）。农历生日输入的「闰月」开关校验用。 */
+    fun leapMonthOf(ly: Int): Int =
+        lunarMonthsBetweenDongzhi(ly).firstOrNull { it.leap }?.month ?: 0
 
     fun formatLunar(ld: LunarDate): String =
         "${ld.year}年${if (ld.leap) "闰" else ""}${monthName(ld.month)}${dayName(ld.day)}"
@@ -684,6 +700,47 @@ object BaziEngine {
         return years to months
     }
 
+    // ------------------------------------------------------------------
+    // 真太阳时（自 Renhuai123/ziwei-doushu true-solar-time.ts 移植，MIT）
+    // 真太阳时 = 钟表时间 + 经度修正 + 均时差；经度修正 = (出生地经度 − 120°) × 4 分钟（东八区）
+    // ------------------------------------------------------------------
+
+    private fun isLeapYear(year: Int): Boolean = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+
+    private fun dayOfYear(year: Int, month: Int, day: Int): Int =
+        (jdn(year, month, day) - jdn(year, 1, 1)).toInt() + 1
+
+    /** NOAA 均时差近似（分钟）。正值 = 真太阳时快于钟表时间。 */
+    fun equationOfTimeMinutes(year: Int, month: Int, day: Int, clockHour: Int = 12, clockMinute: Int = 0): Double {
+        val daysInYear = if (isLeapYear(year)) 366.0 else 365.0
+        val fractionalHour = clockHour + clockMinute / 60.0
+        val gamma = (2.0 * Math.PI / daysInYear) * (dayOfYear(year, month, day) - 1 + (fractionalHour - 12) / 24.0)
+        return 229.18 * (
+            0.000075
+                + 0.001868 * Math.cos(gamma)
+                - 0.032077 * Math.sin(gamma)
+                - 0.014615 * Math.cos(2 * gamma)
+                - 0.040849 * Math.sin(2 * gamma)
+        )
+    }
+
+    /**
+     * 真太阳时校正结果：(校正总分钟, 跨日偏移)。
+     * 仅提供经度时才校正；跨日由调用方把公历日平移 dayOffset。
+     */
+    fun trueSolarCorrection(
+        year: Int, month: Int, day: Int,
+        clockHour: Int, clockMinute: Int,
+        longitude: Double,
+    ): Pair<Double, Int> {
+        val longitudeCorrection = (longitude - 120.0) * 4.0
+        val eot = equationOfTimeMinutes(year, month, day, clockHour, clockMinute)
+        val total = longitudeCorrection + eot
+        val totalSeconds = Math.round((clockHour * 60 + clockMinute + total) * 60.0)
+        val dayOffset = Math.floor(totalSeconds / 86400.0).toInt()
+        return total to dayOffset
+    }
+
     /** 从月柱下一柱（顺）或上一柱（逆）起排。月柱本身是起运前小运。 */
     fun buildDayun(monthGan: String, monthZhi: String, forward: Boolean, qiyunYears: Int, qiyunMonths: Int, steps: Int = 8): List<DayunRow> {
         var gi = GAN.indexOf(monthGan)
@@ -709,7 +766,7 @@ object BaziEngine {
         return "$g$z"
     }
 
-    /** 核心排盘。solarDate 为公历；hour/minute 为北京钟表，可空。 */
+    /** 核心排盘。solarDate 为公历；hour/minute 为北京钟表，可空；longitude 给定时按真太阳时校正钟点（可能跨日）。 */
     fun compute(
         solarDate: LocalDate,
         hour: Int? = null,
@@ -717,6 +774,7 @@ object BaziEngine {
         shichenIn: String? = null,
         sex: String = "男",
         place: String? = null,
+        longitude: Double? = null,
         now: ZonedDateTime = ZonedDateTime.now(BJ),
     ): BaziResult {
         val warnings = ArrayList<String>()
@@ -726,31 +784,69 @@ object BaziEngine {
         var h = hour
         var m = minute
 
+        // 真太阳时校正：先校钟点（可能跨日），再由校正后钟点定时辰——顺序不可反
+        var effDate = solarDate
+        if (clockKnown && longitude != null) {
+            val (corrMin, dayOffset) = trueSolarCorrection(
+                solarDate.year, solarDate.monthValue, solarDate.dayOfMonth, h!!, m ?: 0, longitude,
+            )
+            if (dayOffset != 0) effDate = solarDate.plusDays(dayOffset.toLong())
+            val rounded = Math.round(corrMin).toInt()
+            warnings.add(
+                "真太阳时校正${if (rounded > 0) "+" else ""}$rounded 分钟" +
+                    "（经度 $longitude）${if (dayOffset != 0) "，排盘日已随之调整" else ""}",
+            )
+            val norm = ((h * 60 + (m ?: 0) + corrMin) % 1440.0 + 1440.0) % 1440.0
+            h = floor(norm / 60).toInt()
+            m = floor(norm % 60).toInt()
+        }
+
         if (clockKnown) {
             shichen = hourToShichen(h!!, m ?: 0)
         } else if (shichenKnown) {
-            val mid = SHICHEN_MID[shichen]!!
-            h = mid.first
-            m = mid.second
+            var mh = SHICHEN_MID[shichen]!!.first
+            var mm = SHICHEN_MID[shichen]!!.second
+            if (longitude != null) {
+                // 只选了时辰没填钟点：对时辰中点做真太阳时校正，校正后可能跨到别的时辰
+                val (corrMin, dayOffset) = trueSolarCorrection(
+                    solarDate.year, solarDate.monthValue, solarDate.dayOfMonth, mh, mm, longitude,
+                )
+                if (dayOffset != 0) effDate = solarDate.plusDays(dayOffset.toLong())
+                val rounded = Math.round(corrMin).toInt()
+                warnings.add(
+                    "真太阳时校正${if (rounded > 0) "+" else ""}$rounded 分钟" +
+                        "（按${shichen}时中点校正，经度 $longitude）${if (dayOffset != 0) "，排盘日已随之调整" else ""}",
+                )
+                val norm = ((mh * 60 + mm + corrMin) % 1440.0 + 1440.0) % 1440.0
+                mh = floor(norm / 60).toInt()
+                mm = floor(norm % 60).toInt()
+                val corrected = hourToShichen(mh, mm)
+                if (corrected != shichen) {
+                    warnings.add("校正后时辰由 $shichen 变为 $corrected，按 $corrected 时排盘")
+                    shichen = corrected
+                }
+            }
+            h = mh
+            m = mm
         } else {
             h = 12
             m = 0
             warnings.add("时辰未知")
         }
 
-        val birthDt = beijing(solarDate.year, solarDate.monthValue, solarDate.dayOfMonth, h!!, m ?: 0)
+        val birthDt = beijing(effDate.year, effDate.monthValue, effDate.dayOfMonth, h!!, m ?: 0)
 
         val yr = resolveYearPillar(birthDt)
         val mi = resolveMonthPillar(birthDt, GAN.indexOf(yr.gan))
 
         val dp: Penta = if (clockKnown) {
-            resolveDayPillar(solarDate, h, m)
+            resolveDayPillar(effDate, h, m)
         } else if (shichenKnown && shichen == "子") {
-            val r = resolveDayPillar(solarDate, 0, 0)
+            val r = resolveDayPillar(effDate, 0, 0)
             warnings.add("未提供具体时刻，子时按早子时（当日日柱）处理")
             r
         } else {
-            resolveDayPillar(solarDate, null, null)
+            resolveDayPillar(effDate, null, null)
         }
 
         var hGan: String? = null
@@ -810,13 +906,13 @@ object BaziEngine {
         }
 
         val currentYear = now.year
-        val birthYear = solarDate.year
+        val birthYear = effDate.year
         val endYear = maxOf(currentYear, birthYear)
         val liunianYears = (birthYear..endYear).toList()
 
         var lunarText: String
         try {
-            lunarText = formatLunar(solarToLunar(solarDate.year, solarDate.monthValue, solarDate.dayOfMonth))
+            lunarText = formatLunar(solarToLunar(effDate.year, effDate.monthValue, effDate.dayOfMonth))
         } catch (exc: IllegalArgumentException) {
             lunarText = "未知"
             warnings.add(exc.message ?: "农历换算失败")
@@ -825,13 +921,13 @@ object BaziEngine {
         val solarText: String
         val shichenText: String
         if (clockKnown) {
-            solarText = "%04d-%02d-%02d %02d:%02d".format(solarDate.year, solarDate.monthValue, solarDate.dayOfMonth, h, m)
+            solarText = "%04d-%02d-%02d %02d:%02d".format(effDate.year, effDate.monthValue, effDate.dayOfMonth, h, m)
             shichenText = "$shichen / %02d:%02d".format(h, m)
         } else if (shichenKnown) {
-            solarText = "%04d-%02d-%02d".format(solarDate.year, solarDate.monthValue, solarDate.dayOfMonth)
+            solarText = "%04d-%02d-%02d".format(effDate.year, effDate.monthValue, effDate.dayOfMonth)
             shichenText = shichen!!
         } else {
-            solarText = "%04d-%02d-%02d".format(solarDate.year, solarDate.monthValue, solarDate.dayOfMonth)
+            solarText = "%04d-%02d-%02d".format(effDate.year, effDate.monthValue, effDate.dayOfMonth)
             shichenText = "未知"
         }
 
@@ -874,6 +970,9 @@ object BaziEngine {
     // ------------------------------------------------------------------
 
     private const val GAN_WUXING = "木木火火土土金金水水"
+
+    /** 日主天干五行（结果页结论金句用，确定性推导）。 */
+    fun dayElementOf(r: BaziResult): String = GAN_WUXING[GAN.indexOf(r.dayPillar.gan)].toString()
 
     /** 五行计数（天干+地支本气各 1）与藏干加权分（本气0.6/中气0.3/余气0.1；单藏支1.0，双藏支0.7/0.3）。 */
     fun wuxingStats(r: BaziResult): Pair<Map<String, Int>, Map<String, Double>> {
