@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -14,12 +15,15 @@ import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -32,6 +36,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.tianji.app.data.AppSettingsStore
+import com.tianji.app.data.LlmConfigStore
 import com.tianji.app.ui.screens.AppTabs
 import com.tianji.app.ui.screens.BaziScreen
 import com.tianji.app.ui.screens.FengshuiScreen
@@ -83,7 +88,14 @@ fun TianjiApp() {
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val disclaimerAck by AppSettingsStore.disclaimerAckFlow(context).collectAsState(initial = true)
+    val disclaimerAck by AppSettingsStore.disclaimerAckFlow(context).collectAsState(initial = null)
+    if (disclaimerAck == null) {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {}
+        return
+    }
+    val acknowledged = disclaimerAck == true
+
+    LaunchedEffect(Unit) { LlmConfigStore.migrateLegacyKey(context) }
 
     Scaffold(
         bottomBar = {
@@ -186,7 +198,7 @@ fun TianjiApp() {
     }
 
     // PRD 非功能要求：免责声明首次启动展示一次。只有显式确认才放行，无「跳过」路径。
-    if (!disclaimerAck) {
+    if (!acknowledged) {
         AlertDialog(
             onDismissRequest = {},
             title = { Text("使用须知") },

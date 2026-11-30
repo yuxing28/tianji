@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.net.URI
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "llm_config")
 
@@ -19,30 +20,88 @@ data class LlmConfig(
 ) {
     val isConfigured: Boolean get() = baseUrl.isNotBlank() && apiKey.isNotBlank() && model.isNotBlank()
     val isAnthropic: Boolean get() = provider == "anthropic"
+
+    fun validationError(): String? {
+        baseUrlValidationError()?.let { return it }
+        if (apiKey.isBlank()) return "请先填写 API Key"
+        if (model.isBlank()) return "请先填写模型名"
+        return null
+    }
+
+    fun baseUrlValidationError(): String? {
+        if (baseUrl.isBlank()) return "请先填写 API 地址"
+        val uri = runCatching { URI(baseUrl.trim()) }.getOrNull() ?: return "API 地址格式不正确"
+        if (uri.scheme != "https" && uri.scheme != "http") return "API 地址只支持 http 或 https"
+        if (uri.host.isNullOrBlank()) return "API 地址缺少有效域名"
+        if (!uri.userInfo.isNullOrBlank()) return "API 地址不应包含账号信息"
+        if (uri.rawQuery != null || uri.rawFragment != null) return "API 地址不应包含查询参数或片段"
+        return null
+    }
 }
 
 object LlmConfigStore {
     private val KEY_BASE_URL = stringPreferencesKey("base_url")
     private val KEY_API_KEY = stringPreferencesKey("api_key")
+    private val KEY_API_KEY_CIPHER = stringPreferencesKey("api_key_cipher")
+    private val KEY_API_KEY_IV = stringPreferencesKey("api_key_iv")
     private val KEY_MODEL = stringPreferencesKey("model")
     private val KEY_PROVIDER = stringPreferencesKey("provider")
 
     fun flow(context: Context): Flow<LlmConfig> =
         context.dataStore.data.map { p ->
+            val legacyKey = p[KEY_API_KEY]
+            val ciphertext = p[KEY_API_KEY_CIPHER]
+            val iv = p[KEY_API_KEY_IV]
+            val apiKey = when {
+                legacyKey != null -> legacyKey
+                ciphertext != null && iv != null -> runCatching {
+                    ApiKeyVault.decrypt(EncryptedSecret(ciphertext, iv))
+                }.getOrDefault("")
+                else -> ""
+            }
             LlmConfig(
                 baseUrl = p[KEY_BASE_URL] ?: "",
-                apiKey = p[KEY_API_KEY] ?: "",
+                apiKey = apiKey,
                 model = p[KEY_MODEL] ?: "",
                 provider = p[KEY_PROVIDER] ?: "",
             )
         }
 
+    suspend fun migrateLegacyKey(context: Context) {
+        context.dataStore.edit { p ->
+            val legacyKey = p[KEY_API_KEY] ?: return@edit
+            if (legacyKey.isNotEmpty()) {
+                val secret = ApiKeyVault.encrypt(legacyKey)
+                p[KEY_API_KEY_CIPHER] = secret.ciphertext
+                p[KEY_API_KEY_IV] = secret.iv
+            }
+            p.remove(KEY_API_KEY)
+        }
+    }
+
     suspend fun save(context: Context, config: LlmConfig) {
+        val apiKey = config.apiKey.trim()
+        val secret = if (apiKey.isEmpty()) null else ApiKeyVault.encrypt(apiKey)
         context.dataStore.edit { p ->
             p[KEY_BASE_URL] = config.baseUrl.trim()
-            p[KEY_API_KEY] = config.apiKey.trim()
             p[KEY_MODEL] = config.model.trim()
             p[KEY_PROVIDER] = config.provider.trim()
+            p.remove(KEY_API_KEY)
+            if (secret == null) {
+                p.remove(KEY_API_KEY_CIPHER)
+                p.remove(KEY_API_KEY_IV)
+            } else {
+                p[KEY_API_KEY_CIPHER] = secret.ciphertext
+                p[KEY_API_KEY_IV] = secret.iv
+            }
+        }
+    }
+
+    suspend fun clearApiKey(context: Context) {
+        context.dataStore.edit { p ->
+            p.remove(KEY_API_KEY)
+            p.remove(KEY_API_KEY_CIPHER)
+            p.remove(KEY_API_KEY_IV)
         }
     }
 }

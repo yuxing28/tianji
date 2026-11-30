@@ -55,11 +55,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -82,11 +83,18 @@ import com.tianji.app.engine.MarriageEngine
 import com.tianji.app.engine.TarotEngine
 import com.tianji.app.engine.ZiweiEngine
 import com.tianji.app.llm.LlmClient
+import com.tianji.app.llm.LlmErrorKind
+import com.tianji.app.llm.LlmException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collect
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -293,8 +301,10 @@ object InterpretHub {
         var thinking by mutableStateOf("")
         var thinkingMs by mutableStateOf(0L)   // 首个正文到达前的耗时 = 深度思考用时
         var thinkingOpen by mutableStateOf(false)
-        var err by mutableStateOf<String?>(null)
+        var error by mutableStateOf<Throwable?>(null)
         var lastFacts by mutableStateOf<String?>(null)
+        var lastFocus by mutableStateOf<String?>(null)
+        var job by mutableStateOf<Job?>(null)
     }
 
     private val states = mutableMapOf<String, UiState>()
@@ -309,8 +319,10 @@ object ChartHub {
     var baziInput by mutableStateOf<String?>(null)
     var matchPair by mutableStateOf<Pair<BaziEngine.BaziResult, BaziEngine.BaziResult>?>(null)
     var match by mutableStateOf<MarriageEngine.MatchResult?>(null)
+    var matchInput by mutableStateOf<String?>(null)
     var stick by mutableStateOf<MarriageEngine.Stick?>(null)
     var tarot by mutableStateOf<TarotEngine.DrawResult?>(null)
+    var tarotInput by mutableStateOf<String?>(null)
     var fengshui by mutableStateOf<Pair<String?, FengshuiEngine.BazhaiResult>?>(null)
     var fengshuiInput by mutableStateOf<String?>(null)
     var ziwei by mutableStateOf<ZiweiEngine.ZiweiChart?>(null)
@@ -351,33 +363,46 @@ private fun runInterpret(
     input: String,
     focus: String?,
     setState: (AiState) -> Unit,
-    onDelta: (String) -> Unit,
-    onReasoning: (String) -> Unit,
-    onError: (String?) -> Unit,
-) {
+    onDelta: suspend (String) -> Unit,
+    onReasoning: suspend (String) -> Unit,
+    onError: (Throwable?) -> Unit,
+): Job {
     setState(AiState.RUNNING)
     val appContext = context.applicationContext
-    scope.launch(Dispatchers.IO) {
-        // 上下文卫生（Trae system-reminder 框架）：引擎事实用结构标签包裹注入，
-        // 让模型把它当"环境状态"而非用户指令，也便于日志过滤与解析层剥离。
-        // 显式声明事实已给全，防止模型把事实清单当成"待补材料"而回复"请把结果发过来"。
-        val focusLine = focus?.let { "\n\n本次解读请围绕「$it」这一焦点展开，其余方面简略带过。" }.orEmpty()
-        val prompt =
-            "<engine_facts>\n以下是本地引擎算出的既定事实，已确定、不可更改，请直接据此解读，不要再向用户索要任何信息：\n\n$facts\n</engine_facts>$focusLine"
-        val result = LlmClient.stream(config, systemPrompt(moduleHint), prompt, onDelta, onReasoning)
-        val out = result.getOrNull().orEmpty()
-        if (result.isSuccess && out.isNotEmpty()) {
-            HistoryStore.add(
-                appContext,
-                HistoryEntry(System.currentTimeMillis(), module, input + focus?.let { " · 焦点$it" }.orEmpty(), out),
-            )
-            setState(AiState.DONE)
-        } else {
-            onError(
-                if (result.isSuccess) "模型未返回正文（可能在深度思考阶段被断开），请重试"
-                else result.exceptionOrNull()?.message
-            )
-            setState(AiState.ERROR)
+    return scope.launch(Dispatchers.IO) {
+        try {
+            val focusLine = focus?.let {
+                "\n\n本次解读请围绕「$it」这一焦点展开，其余方面简略带过。"
+            }.orEmpty()
+            val prompt =
+                "<engine_facts>\n以下是本地引擎算出的既定事实，已确定、不可更改，请直接据此解读，不要再向用户索要任何信息：\n\n$facts\n</engine_facts>$focusLine"
+            val result = LlmClient.stream(config, systemPrompt(moduleHint), prompt, onDelta, onReasoning)
+            val out = result.getOrNull().orEmpty()
+            if (result.isSuccess && out.isNotEmpty()) {
+                HistoryStore.add(
+                    appContext,
+                    HistoryEntry(System.currentTimeMillis(), module, input + focus?.let { " · 焦点$it" }.orEmpty(), out),
+                )
+                withContext(Dispatchers.Main) { setState(AiState.DONE) }
+            } else {
+                val error = result.exceptionOrNull()
+                    ?: LlmException(LlmErrorKind.EMPTY, "模型未返回正文")
+                withContext(Dispatchers.Main) {
+                    onError(error)
+                    setState(AiState.ERROR)
+                }
+            }
+        } catch (e: CancellationException) {
+            withContext(NonCancellable + Dispatchers.Main) {
+                onError(LlmException(LlmErrorKind.CANCELLED, "已停止生成"))
+                setState(AiState.ERROR)
+            }
+            throw e
+        } catch (e: Exception) {
+            withContext(NonCancellable + Dispatchers.Main) {
+                onError(e)
+                setState(AiState.ERROR)
+            }
         }
     }
 }
@@ -395,37 +420,48 @@ fun AiInterpretSection(
     followUps: List<String> = emptyList(),
 ) {
     val context = LocalContext.current
-    val config by LlmConfigStore.flow(context).collectAsState(initial = LlmConfig())
+    val loadedConfig by produceState<LlmConfig?>(initialValue = null, context) {
+        LlmConfigStore.flow(context).collect { value = it }
+    }
+    val config = loadedConfig ?: return
     val s = InterpretHub.get(module)
 
-    // facts 变了，上一份结果就不再对应新输入，回到初始态（进行中的等跑完再清）
-    if (s.lastFacts != null && s.lastFacts != facts && s.status != AiState.RUNNING) {
-        s.status = AiState.IDLE
-        s.text = ""
-        s.thinking = ""
-        s.err = null
-        s.lastFacts = null
+    LaunchedEffect(facts, s.status) {
+        if (s.lastFacts != null && s.lastFacts != facts && s.status != AiState.RUNNING) {
+            s.status = AiState.IDLE
+            s.text = ""
+            s.thinking = ""
+            s.error = null
+            s.lastFacts = null
+            s.lastFocus = null
+        }
     }
 
     fun go(c: LlmConfig, focus: String? = null) {
         val f = facts ?: return
         if (s.status == AiState.RUNNING) return
+        val focusToUse = focus ?: s.lastFocus
         s.lastFacts = f
+        s.lastFocus = focusToUse
         s.text = ""
         s.thinking = ""
         s.thinkingMs = 0
         s.thinkingOpen = false
-        s.err = null
+        s.error = null
         val runStart = System.currentTimeMillis()
-        runInterpret(
-            InterpretHub.scope, context, c, f, moduleHint, module, inputSummary, focus,
+        s.job = runInterpret(
+            InterpretHub.scope, context, c, f, moduleHint, module, inputSummary, focusToUse,
             { s.status = it },
             { delta ->
-                if (s.thinkingMs == 0L) s.thinkingMs = System.currentTimeMillis() - runStart
-                s.text += delta
+                withContext(Dispatchers.Main) {
+                    if (s.thinkingMs == 0L) s.thinkingMs = System.currentTimeMillis() - runStart
+                    s.text += delta
+                }
             },
-            { s.thinking += it },
-            { s.err = it },
+            { reasoning ->
+                withContext(Dispatchers.Main) { s.thinking += reasoning }
+            },
+            { s.error = it },
         )
     }
 
@@ -500,6 +536,18 @@ fun AiInterpretSection(
                     if (s.status == AiState.RUNNING) Text("…", style = MaterialTheme.typography.bodyLarge)
                 } else if (s.status == AiState.RUNNING) {
                     ThinkingText()
+                }
+                if (s.status == AiState.RUNNING) {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = { s.job?.cancel() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("停止生成") }
+                    Text(
+                        "可随时停止，已生成内容会保留。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 if (s.status == AiState.DONE) {
                     // 思考过程折叠卡（ai-elements reasoning：结束自动合，可展开回看）
@@ -583,13 +631,13 @@ fun AiInterpretSection(
                     InterpretationBody(s.text)
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "解读中断：${LlmClient.friendlyError(s.err)}",
+                        "解读中断：${LlmClient.friendlyError(s.error ?: LlmException(LlmErrorKind.UPSTREAM, "解读中断"))}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error,
                     )
                 } else {
                     Text(
-                        "解读失败：${LlmClient.friendlyError(s.err)}",
+                        "解读失败：${LlmClient.friendlyError(s.error ?: LlmException(LlmErrorKind.UPSTREAM, "解读失败"))}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -812,13 +860,19 @@ fun DateField(value: String, onValueChange: (String) -> Unit) {
 }
 
 /** 生日输入状态：阳历/农历双模式；resolve() 在提交时换算为公历日，失败抛可读异常。 */
-class BirthInputState(initialSolar: String) {
+class BirthInputState(initialSolar: String, initiallyTouched: Boolean = false) {
     var mode by mutableStateOf("solar")
     var solarDate by mutableStateOf(initialSolar)
     var lunarYear by mutableStateOf("")
     var lunarMonth by mutableStateOf(1)
     var lunarLeap by mutableStateOf(false)
     var lunarDay by mutableStateOf("")
+    var touched by mutableStateOf(initiallyTouched)
+        private set
+
+    fun markTouched() {
+        touched = true
+    }
 
     fun resolve(): LocalDate {
         if (mode == "solar") {
@@ -848,6 +902,22 @@ class BirthInputState(initialSolar: String) {
         else "农历${lunarYear.trim()}年${if (lunarLeap) "闰" else ""}${LUNAR_MONTH_LABELS[lunarMonth - 1]}${lunarDay.trim()}日（阳历 $resolved）"
 }
 
+internal val BirthInputStateSaver = listSaver<BirthInputState, Any>(
+    save = {
+        listOf(it.mode, it.solarDate, it.lunarYear, it.lunarMonth, it.lunarLeap, it.lunarDay, it.touched)
+    },
+    restore = {
+        BirthInputState("", it[6] as Boolean).apply {
+            mode = it[0] as String
+            solarDate = it[1] as String
+            lunarYear = it[2] as String
+            lunarMonth = it[3] as Int
+            lunarLeap = it[4] as Boolean
+            lunarDay = it[5] as String
+        }
+    },
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BirthInputField(title: String, state: BirthInputState) {
@@ -857,24 +927,24 @@ fun BirthInputField(title: String, state: BirthInputState) {
         Spacer(Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("solar" to "阳历", "lunar" to "农历").forEach { (v, name) ->
-                FilterChip(selected = state.mode == v, onClick = { state.mode = v }, label = { Text(name) })
+                FilterChip(selected = state.mode == v, onClick = { state.markTouched(); state.mode = v }, label = { Text(name) })
             }
         }
         Spacer(Modifier.height(8.dp))
         if (state.mode == "solar") {
-            DateField(state.solarDate, onValueChange = { state.solarDate = it })
+            DateField(state.solarDate, onValueChange = { state.markTouched(); state.solarDate = it })
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = state.lunarYear,
-                    onValueChange = { state.lunarYear = it },
+                    onValueChange = { state.markTouched(); state.lunarYear = it },
                     label = { Text("农历年份（如 1990）") },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
                 )
                 OutlinedTextField(
                     value = state.lunarDay,
-                    onValueChange = { state.lunarDay = it },
+                    onValueChange = { state.markTouched(); state.lunarDay = it },
                     label = { Text("农历日（初一记 1）") },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
@@ -888,13 +958,13 @@ fun BirthInputField(title: String, state: BirthInputState) {
                 LUNAR_MONTH_LABELS.forEachIndexed { i, name ->
                     FilterChip(
                         selected = state.lunarMonth == i + 1,
-                        onClick = { state.lunarMonth = i + 1 },
+                        onClick = { state.markTouched(); state.lunarMonth = i + 1 },
                         label = { Text(name) },
                     )
                 }
                 FilterChip(
                     selected = state.lunarLeap,
-                    onClick = { state.lunarLeap = !state.lunarLeap },
+                    onClick = { state.markTouched(); state.lunarLeap = !state.lunarLeap },
                     label = { Text("闰月") },
                 )
             }

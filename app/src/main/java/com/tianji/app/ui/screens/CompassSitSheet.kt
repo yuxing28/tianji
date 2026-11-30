@@ -23,8 +23,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,6 +42,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tianji.app.engine.FengshuiEngine
+import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
@@ -56,17 +59,26 @@ fun CompassSitSheet(
 ) {
     val context = LocalContext.current
     var heading by remember { mutableDoubleStateOf(0.0) }
-    var hasReading by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var hasReading by remember { mutableStateOf(false) }
+    var sensorAvailable by remember { mutableStateOf(true) }
+    var sensorAccuracy by remember { mutableStateOf(SensorManager.SENSOR_STATUS_UNRELIABLE) }
+    var waitExpired by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        delay(6_000)
+        waitExpired = !hasReading && sensorAvailable
+    }
 
     DisposableEffect(Unit) {
         val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val rv = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        sensorAvailable = rv != null
         val listener = object : SensorEventListener {
             val rotation = FloatArray(9)
             val orientation = FloatArray(3)
             override fun onSensorChanged(event: SensorEvent) {
                 if (event.sensor.type != Sensor.TYPE_ROTATION_VECTOR) return
-                SensorManager.getRotationMatrixFromVector(rotation, event.values)
+                if (!SensorManager.getRotationMatrixFromVector(rotation, event.values)) return
                 SensorManager.getOrientation(rotation, orientation)
                 var deg = Math.toDegrees(orientation[0].toDouble())
                 deg = (deg % 360.0 + 360.0) % 360.0
@@ -74,7 +86,9 @@ fun CompassSitSheet(
                 hasReading = true
             }
 
-            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
+                if (sensor?.type == Sensor.TYPE_ROTATION_VECTOR) sensorAccuracy = accuracy
+            }
         }
         if (rv != null) sm.registerListener(listener, rv, SensorManager.SENSOR_DELAY_GAME)
         onDispose { sm.unregisterListener(listener) }
@@ -90,6 +104,7 @@ fun CompassSitSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(14.dp))
+            val readingUsable = hasReading && sensorAccuracy != SensorManager.SENSOR_STATUS_UNRELIABLE
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 CompassDial(heading)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -108,8 +123,31 @@ fun CompassSitSheet(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (readingUsable) {
+                            Text(
+                                if (sensorAccuracy >= SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM) "方向读数稳定" else "方向读数一般，可转动手机校准",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            Text(
+                                "方向读数不稳定，请远离金属并转动手机校准，或手动选择坐山。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    } else if (!sensorAvailable) {
+                        Text(
+                            "此设备没有可用的方向传感器，请手动选择坐山。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     } else {
-                        Text("等待传感器读数…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            if (waitExpired) "暂未收到方向数据，请确认设备支持并远离金属。" else "等待传感器读数…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
@@ -120,7 +158,7 @@ fun CompassSitSheet(
                     val (sit, _) = FengshuiEngine.degToMountain(sitDeg)
                     onPick(sit, sitDeg)
                 },
-                enabled = hasReading,
+                enabled = readingUsable,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("采用当前读数") }
             Spacer(Modifier.height(28.dp))

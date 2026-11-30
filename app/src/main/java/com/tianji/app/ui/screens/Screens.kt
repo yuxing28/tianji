@@ -61,6 +61,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -92,13 +93,18 @@ import com.tianji.app.engine.MarriageEngine
 import com.tianji.app.engine.TarotEngine
 import com.tianji.app.engine.ZiweiEngine
 import com.tianji.app.llm.LlmClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collect
 import java.text.SimpleDateFormat
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.ZoneOffset
+import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.Locale
 
@@ -109,6 +115,39 @@ import java.util.Locale
 private val SHICHEN_OPTIONS = listOf("未知", "子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥")
 
 private fun shichenOrNull(s: String): String? = if (s == "未知") null else s
+
+internal fun parseLongitudeOrNull(raw: String): Double? {
+    val text = raw.trim()
+    if (text.isEmpty()) return null
+    val value = text.toDoubleOrNull()
+        ?: throw IllegalArgumentException("经度格式不正确，请输入数字")
+    if (!value.isFinite() || value !in -180.0..180.0) {
+        throw IllegalArgumentException("经度应在 -180 到 180 之间")
+    }
+    return value
+}
+
+internal fun parseCompassDegreesOrNull(raw: String): Double? {
+    val text = raw.trim()
+    if (text.isEmpty()) return null
+    val value = text.toDoubleOrNull()
+        ?: throw IllegalArgumentException("罗盘度数格式不正确，请输入数字")
+    if (!value.isFinite() || value !in 0.0..360.0) {
+        throw IllegalArgumentException("罗盘度数应在 0 到 360 之间")
+    }
+    return value % 360.0
+}
+
+internal fun parseMoveInYearOrNull(raw: String): Int? {
+    val text = raw.trim()
+    if (text.isEmpty()) return null
+    val value = text.toIntOrNull()
+        ?: throw IllegalArgumentException("入住年份格式不正确，请输入四位年份")
+    if (value !in 1864..2100) {
+        throw IllegalArgumentException("入住年份应在 1864 到 2100 之间")
+    }
+    return value
+}
 
 private val SHICHEN_TIME = mapOf(
     "子" to "23-01", "丑" to "01-03", "寅" to "03-05", "卯" to "05-07",
@@ -211,8 +250,28 @@ private val QUOTES = listOf(
 )
 
 /** 「每日」类内容按日期确定性选取：同一天稳定，跨天轮换，禁用 random。 */
-private fun dailyPick(list: List<String>): String =
-    list[Math.floorMod(LocalDate.now().toEpochDay(), list.size.toLong()).toInt()]
+internal fun dailyPick(list: List<String>, date: LocalDate): String =
+    list[Math.floorMod(date.toEpochDay(), list.size.toLong()).toInt()]
+
+private val CHINA_ZONE = ZoneId.of("Asia/Shanghai")
+
+internal fun nextDayRefreshDelayMillis(now: ZonedDateTime): Long {
+    val nextMidnight = now.toLocalDate().plusDays(1).atStartOfDay(now.zone)
+    return (Duration.between(now, nextMidnight).toMillis() + 1_000).coerceAtLeast(1_000)
+}
+
+@Composable
+private fun rememberTodayDate(): LocalDate {
+    var today by remember { mutableStateOf(LocalDate.now(CHINA_ZONE)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val now = ZonedDateTime.now(CHINA_ZONE)
+            delay(nextDayRefreshDelayMillis(now))
+            today = LocalDate.now(CHINA_ZONE)
+        }
+    }
+    return today
+}
 
 @Composable
 fun TodayScreen(
@@ -224,14 +283,14 @@ fun TodayScreen(
     onFengshui: () -> Unit,
     onHistory: () -> Unit,
 ) {
-    val now = remember { ZonedDateTime.now(ZoneOffset.ofHours(8)) }
-    val almanac = remember {
-        runCatching {
-            AlmanacEngine.dayInfo(now.toLocalDate())
-        }.getOrNull()
+    val today = rememberTodayDate()
+    val now = remember(today) { today.atStartOfDay(CHINA_ZONE) }
+    var almanacRetry by remember { mutableStateOf(0) }
+    val almanac = remember(today, almanacRetry) {
+        runCatching { AlmanacEngine.dayInfo(today) }.getOrNull()
     }
-    val yearGz = remember { BaziEngine.liunianGz(now.year) }
-    val quote = remember { dailyPick(QUOTES) }
+    val yearGz = remember(today) { BaziEngine.liunianGz(today.year) }
+    val quote = remember(today) { dailyPick(QUOTES, today) }
     val context = LocalContext.current
     val recent by HistoryStore.flow(context).collectAsState(initial = emptyList())
 
@@ -271,6 +330,18 @@ fun TodayScreen(
                     almanac?.lunarText ?: "${now.monthValue}月${now.dayOfMonth}日",
                     style = MaterialTheme.typography.headlineMedium,
                 )
+                if (almanac == null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "黄历信息暂时无法计算，日期仍可查看。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    TextButton(
+                        onClick = { almanacRetry += 1 },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                    ) { Text("重试") }
+                }
                 almanac?.let { alm ->
                     Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -460,17 +531,21 @@ fun BaziScreen(onGoSettings: () -> Unit) {
     val savedShichen by InputMemoryStore.flow(context, "bazi.shichen").collectAsState(initial = null)
     val savedSex by InputMemoryStore.flow(context, "bazi.sex").collectAsState(initial = null)
     val savedLongitude by InputMemoryStore.flow(context, "bazi.longitude").collectAsState(initial = null)
-    var shichenTouched by remember { mutableStateOf<String?>(null) }
-    var sexTouched by remember { mutableStateOf<String?>(null) }
-    var lonTouched by remember { mutableStateOf<String?>(null) }
+    var shichenTouched by rememberSaveable { mutableStateOf<String?>(null) }
+    var sexTouched by rememberSaveable { mutableStateOf<String?>(null) }
+    var lonTouched by rememberSaveable { mutableStateOf<String?>(null) }
     val shichen = shichenTouched ?: savedShichen ?: "未知"
     val sex = sexTouched ?: savedSex ?: "男"
     val lon = lonTouched ?: savedLongitude ?: ""
     var err by remember { mutableStateOf<String?>(null) }
+    var submitting by remember { mutableStateOf(false) }
     // 首次使用留空，已保存的生日自动回填。
-    val birth = remember(savedDate) { BirthInputState(savedDate ?: "") }
+    val birth = rememberSaveable(saver = BirthInputStateSaver) { BirthInputState(savedDate ?: "") }
+    LaunchedEffect(savedDate) {
+        if (!birth.touched) birth.solarDate = savedDate.orEmpty()
+    }
     val inputKey = listOf(
-        birth.fingerprint(), shichen, sex, lon.trim().toDoubleOrNull()?.toString() ?: lon.trim(),
+        birth.fingerprint(), shichen, sex, lon.trim(),
     ).joinToString("|")
 
     Column(
@@ -500,31 +575,40 @@ fun BaziScreen(onGoSettings: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             Button(
                 onClick = {
-                    scope.launch(Dispatchers.Default) {
+                    if (submitting) return@Button
+                    val requestedKey = inputKey
+                    scope.launch {
+                        submitting = true
+                        err = null
                         try {
                             val d = birth.resolve()
-                            val lonVal = lon.trim().toDoubleOrNull()
-                            // 输入记忆：按阳历口径存，下次进来免重输
+                            val lonVal = parseLongitudeOrNull(lon)
+                            val result = withContext(Dispatchers.Default) {
+                                BaziEngine.compute(
+                                    d,
+                                    shichenIn = shichenOrNull(shichen),
+                                    sex = sex,
+                                    longitude = lonVal,
+                                )
+                            }
                             InputMemoryStore.save(context, "bazi.date", d.toString())
                             InputMemoryStore.save(context, "bazi.shichen", shichen)
                             InputMemoryStore.save(context, "bazi.sex", sex)
-                            InputMemoryStore.save(context, "bazi.longitude", if (lonVal != null) lonVal.toString() else "")
-                            ChartHub.bazi = BaziEngine.compute(
-                                d,
-                                shichenIn = shichenOrNull(shichen),
-                                sex = sex,
-                                longitude = lonVal,
-                            )
-                            ChartHub.baziInput = inputKey
-                            err = null
+                            InputMemoryStore.save(context, "bazi.longitude", lonVal?.toString().orEmpty())
+                            ChartHub.bazi = result
+                            ChartHub.baziInput = requestedKey
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
-                            err = e.message ?: "计算失败"
-                            ChartHub.bazi = null
+                            err = e.message ?: "计算失败，请重试"
+                        } finally {
+                            submitting = false
                         }
                     }
                 },
+                enabled = !submitting,
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("开始排盘") }
+            ) { Text(if (submitting) "排盘中…" else "开始排盘") }
             err?.let {
                 Spacer(Modifier.height(8.dp))
                 Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
@@ -574,7 +658,7 @@ fun BaziScreen(onGoSettings: () -> Unit) {
                     moduleHint = BAZI_HINT,
                     onGoSettings = onGoSettings,
                     module = "八字",
-                    inputSummary = "${r.solarText.substringBefore(' ')} · $sex · 时辰$shichen",
+                    inputSummary = "${r.solarText.substringBefore(' ')} · ${r.sex} · 时辰${r.shichenText}",
                     followUps = listOf("事业", "财运", "感情婚姻", "健康"),
                 )
             }
@@ -594,16 +678,20 @@ fun ZiweiScreen(onGoSettings: () -> Unit) {
     val savedShichen by InputMemoryStore.flow(context, "ziwei.shichen").collectAsState(initial = null)
     val savedSex by InputMemoryStore.flow(context, "ziwei.sex").collectAsState(initial = null)
     val savedLongitude by InputMemoryStore.flow(context, "ziwei.longitude").collectAsState(initial = null)
-    var shichenTouched by remember { mutableStateOf<String?>(null) }
-    var sexTouched by remember { mutableStateOf<String?>(null) }
-    var lonTouched by remember { mutableStateOf<String?>(null) }
+    var shichenTouched by rememberSaveable { mutableStateOf<String?>(null) }
+    var sexTouched by rememberSaveable { mutableStateOf<String?>(null) }
+    var lonTouched by rememberSaveable { mutableStateOf<String?>(null) }
     val shichen = shichenTouched ?: savedShichen ?: "未知"
     val sex = sexTouched ?: savedSex ?: "男"
     val lon = lonTouched ?: savedLongitude ?: ""
     var err by remember { mutableStateOf<String?>(null) }
-    val birth = remember(savedDate) { BirthInputState(savedDate ?: "") }
+    var submitting by remember { mutableStateOf(false) }
+    val birth = rememberSaveable(saver = BirthInputStateSaver) { BirthInputState(savedDate ?: "") }
+    LaunchedEffect(savedDate) {
+        if (!birth.touched) birth.solarDate = savedDate.orEmpty()
+    }
     val inputKey = listOf(
-        birth.fingerprint(), shichen, sex, lon.trim().toDoubleOrNull()?.toString() ?: lon.trim(),
+        birth.fingerprint(), shichen, sex, lon.trim(),
     ).joinToString("|")
 
     Column(
@@ -633,29 +721,39 @@ fun ZiweiScreen(onGoSettings: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             Button(
                 onClick = {
+                    if (submitting) return@Button
                     if (shichenOrNull(shichen) == null) {
-                        err = "紫微斗数必须有出生时辰，可以先选「未知」去问长辈确认后再来"
+                        err = "紫微斗数必须有出生时辰。可以先记下大概时间，确认后再来排盘"
                         return@Button
                     }
-                    scope.launch(Dispatchers.Default) {
+                    val requestedKey = inputKey
+                    scope.launch {
+                        submitting = true
+                        err = null
                         try {
                             val d = birth.resolve()
-                            val lonVal = lon.trim().toDoubleOrNull()
+                            val lonVal = parseLongitudeOrNull(lon)
+                            val result = withContext(Dispatchers.Default) {
+                                ZiweiEngine.compute(d, shichen, sex, lonVal)
+                            }
                             InputMemoryStore.save(context, "ziwei.date", d.toString())
                             InputMemoryStore.save(context, "ziwei.shichen", shichen)
                             InputMemoryStore.save(context, "ziwei.sex", sex)
-                            InputMemoryStore.save(context, "ziwei.longitude", if (lonVal != null) lonVal.toString() else "")
-                            ChartHub.ziwei = ZiweiEngine.compute(d, shichen, sex, lonVal)
-                            ChartHub.ziweiInput = inputKey
-                            err = null
+                            InputMemoryStore.save(context, "ziwei.longitude", lonVal?.toString().orEmpty())
+                            ChartHub.ziwei = result
+                            ChartHub.ziweiInput = requestedKey
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
-                            err = e.message ?: "计算失败"
-                            ChartHub.ziwei = null
+                            err = e.message ?: "计算失败，请重试"
+                        } finally {
+                            submitting = false
                         }
                     }
                 },
+                enabled = !submitting,
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("开始排盘") }
+            ) { Text(if (submitting) "排盘中…" else "开始排盘") }
             err?.let {
                 Spacer(Modifier.height(8.dp))
                 Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
@@ -751,17 +849,30 @@ private fun MarriageMatchSection(onGoSettings: () -> Unit) {
     val context = LocalContext.current
     val savedA by InputMemoryStore.flow(context, "match.a.date").collectAsState(initial = null)
     val savedB by InputMemoryStore.flow(context, "match.b.date").collectAsState(initial = null)
-    var aShichenTouched by remember { mutableStateOf<String?>(null) }
-    var aSexTouched by remember { mutableStateOf<String?>(null) }
-    var bShichenTouched by remember { mutableStateOf<String?>(null) }
-    var bSexTouched by remember { mutableStateOf<String?>(null) }
-    val aShichen = aShichenTouched ?: "未知"
-    val aSex = aSexTouched ?: "男"
-    val bShichen = bShichenTouched ?: "未知"
-    val bSex = bSexTouched ?: "女"
+    val savedAShichen by InputMemoryStore.flow(context, "match.a.shichen").collectAsState(initial = null)
+    val savedBShichen by InputMemoryStore.flow(context, "match.b.shichen").collectAsState(initial = null)
+    val savedASex by InputMemoryStore.flow(context, "match.a.sex").collectAsState(initial = null)
+    val savedBSex by InputMemoryStore.flow(context, "match.b.sex").collectAsState(initial = null)
+    var aShichenTouched by rememberSaveable { mutableStateOf<String?>(null) }
+    var aSexTouched by rememberSaveable { mutableStateOf<String?>(null) }
+    var bShichenTouched by rememberSaveable { mutableStateOf<String?>(null) }
+    var bSexTouched by rememberSaveable { mutableStateOf<String?>(null) }
+    val aShichen = aShichenTouched ?: savedAShichen ?: "未知"
+    val aSex = aSexTouched ?: savedASex ?: "男"
+    val bShichen = bShichenTouched ?: savedBShichen ?: "未知"
+    val bSex = bSexTouched ?: savedBSex ?: "女"
     var err by remember { mutableStateOf<String?>(null) }
-    val aBirth = remember(savedA) { BirthInputState(savedA ?: "") }
-    val bBirth = remember(savedB) { BirthInputState(savedB ?: "") }
+    var submitting by remember { mutableStateOf(false) }
+    val aBirth = rememberSaveable(saver = BirthInputStateSaver) { BirthInputState(savedA ?: "") }
+    val bBirth = rememberSaveable(saver = BirthInputStateSaver) { BirthInputState(savedB ?: "") }
+    LaunchedEffect(savedA) {
+        if (!aBirth.touched) aBirth.solarDate = savedA.orEmpty()
+    }
+    LaunchedEffect(savedB) {
+        if (!bBirth.touched) bBirth.solarDate = savedB.orEmpty()
+    }
+    val inputKey = listOf(aBirth.fingerprint(), aShichen, aSex, bBirth.fingerprint(), bShichen, bSex)
+        .joinToString("|")
 
     Column {
         SectionCard {
@@ -790,26 +901,43 @@ private fun MarriageMatchSection(onGoSettings: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         Button(
             onClick = {
-                scope.launch(Dispatchers.Default) {
+                if (submitting) return@Button
+                val requestedKey = inputKey
+                scope.launch {
+                    submitting = true
+                    err = null
                     try {
                         val da = aBirth.resolve()
                         val db = bBirth.resolve()
+                        val pair = withContext(Dispatchers.Default) {
+                            val a = BaziEngine.compute(da, shichenIn = shichenOrNull(aShichen), sex = aSex)
+                            val b = BaziEngine.compute(db, shichenIn = shichenOrNull(bShichen), sex = bSex)
+                            a to b
+                        }
+                        val matchResult = withContext(Dispatchers.Default) {
+                            MarriageEngine.match(pair.first, pair.second)
+                        }
                         InputMemoryStore.save(context, "match.a.date", da.toString())
+                        InputMemoryStore.save(context, "match.a.shichen", aShichen)
+                        InputMemoryStore.save(context, "match.a.sex", aSex)
                         InputMemoryStore.save(context, "match.b.date", db.toString())
-                        val a = BaziEngine.compute(da, shichenIn = shichenOrNull(aShichen), sex = aSex)
-                        val b = BaziEngine.compute(db, shichenIn = shichenOrNull(bShichen), sex = bSex)
-                        ChartHub.matchPair = a to b
-                        ChartHub.match = MarriageEngine.match(a, b)
-                        err = null
+                        InputMemoryStore.save(context, "match.b.shichen", bShichen)
+                        InputMemoryStore.save(context, "match.b.sex", bSex)
+                        ChartHub.matchPair = pair
+                        ChartHub.match = matchResult
+                        ChartHub.matchInput = requestedKey
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
-                        err = e.message ?: "计算失败"
-                        ChartHub.matchPair = null
-                        ChartHub.match = null
+                        err = e.message ?: "计算失败，请重试"
+                    } finally {
+                        submitting = false
                     }
                 }
             },
+            enabled = !submitting,
             modifier = Modifier.fillMaxWidth(),
-        ) { Text("开始合婚") }
+        ) { Text(if (submitting) "合婚计算中…" else "开始合婚") }
         err?.let {
             Spacer(Modifier.height(8.dp))
             Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
@@ -818,6 +946,7 @@ private fun MarriageMatchSection(onGoSettings: () -> Unit) {
         val m = ChartHub.match
         if (p != null && m != null) {
             Spacer(Modifier.height(12.dp))
+            StaleResultNotice(ChartHub.matchInput != null && ChartHub.matchInput != inputKey)
             Reveal(0) {
                 SectionCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -861,7 +990,7 @@ private fun MarriageMatchSection(onGoSettings: () -> Unit) {
                     moduleHint = MARRIAGE_HINT,
                     onGoSettings = onGoSettings,
                     module = "合婚",
-                    inputSummary = "甲 ${p.first.solarText.substringBefore(' ')}($aSex) × 乙 ${p.second.solarText.substringBefore(' ')}($bSex)",
+                    inputSummary = "甲 ${p.first.solarText.substringBefore(' ')}(${p.first.sex}) × 乙 ${p.second.solarText.substringBefore(' ')}(${p.second.sex})",
                     followUps = listOf("相处建议", "长期发展"),
                 )
             }
@@ -873,7 +1002,7 @@ private fun MarriageMatchSection(onGoSettings: () -> Unit) {
 private fun MarriageStickSection(onGoSettings: () -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
     var question by rememberSaveable { mutableStateOf("") }
-    var shaking by remember { mutableStateOf(false) }
+    var shaking by rememberSaveable { mutableStateOf(false) }
 
     Column {
         SectionCard {
@@ -891,6 +1020,7 @@ private fun MarriageStickSection(onGoSettings: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             Button(
                 onClick = { if (!shaking) { ChartHub.stick = null; shaking = true } },
+                enabled = !shaking,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(if (shaking) "摇签中…" else "摇签") }
         }
@@ -1001,6 +1131,9 @@ fun TarotScreen(onGoSettings: () -> Unit) {
     val scope = rememberCoroutineScope()
     var spreadName by rememberSaveable { mutableStateOf("三牌阵") }
     var question by rememberSaveable { mutableStateOf("") }
+    var drawing by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+    val inputKey = "$spreadName|${question.trim()}"
 
     Column(
         Modifier
@@ -1021,18 +1154,42 @@ fun TarotScreen(onGoSettings: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             Button(
                 onClick = {
-                    scope.launch(Dispatchers.Default) {
-                        val spread = TarotEngine.SPREADS.first { it.name == spreadName }
-                        ChartHub.tarot = TarotEngine.draw(spread.key, question)
+                    if (drawing) return@Button
+                    val requestedKey = inputKey
+                    val requestedSpread = spreadName
+                    val requestedQuestion = question
+                    scope.launch {
+                        drawing = true
+                        err = null
+                        try {
+                            val result = withContext(Dispatchers.Default) {
+                                val spread = TarotEngine.SPREADS.first { it.name == requestedSpread }
+                                TarotEngine.draw(spread.key, requestedQuestion)
+                            }
+                            ChartHub.tarot = result
+                            ChartHub.tarotInput = requestedKey
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            err = e.message ?: "抽牌失败，请重试"
+                        } finally {
+                            drawing = false
+                        }
                     }
                 },
+                enabled = !drawing,
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("抽牌") }
+            ) { Text(if (drawing) "抽牌中…" else "抽牌") }
+            err?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+            }
         }
         val r = ChartHub.tarot
         if (r != null) {
             val reduced = rememberReducedMotion()
             Spacer(Modifier.height(12.dp))
+            StaleResultNotice(ChartHub.tarotInput != null && ChartHub.tarotInput != inputKey)
             Reveal(0) {
                 SectionCard {
                     Text("${r.spreadName} · ${r.cards.size} 张", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
@@ -1160,7 +1317,12 @@ private fun TarotCardView(c: TarotEngine.DrawnCard, stagger: Int, drawKey: Any, 
                             .padding(5.dp)
                             .border(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f), RoundedCornerShape(6.dp)),
                     ) {
-                        Text("✦", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                        Icon(
+                            Icons.Outlined.Star,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
                         Spacer(Modifier.height(2.dp))
                         Text(
                             "天机",
@@ -1206,19 +1368,23 @@ fun FengshuiScreen(onGoSettings: () -> Unit) {
     val savedSitting by InputMemoryStore.flow(context, "fengshui.sitting").collectAsState(initial = null)
     val savedDegrees by InputMemoryStore.flow(context, "fengshui.degrees").collectAsState(initial = null)
     val savedMoveIn by InputMemoryStore.flow(context, "fengshui.movein").collectAsState(initial = null)
-    var sexTouched by remember { mutableStateOf<String?>(null) }
-    var sittingTouched by remember { mutableStateOf<String?>(null) }
-    var degreesTouched by remember { mutableStateOf<String?>(null) }
-    var moveInTouched by remember { mutableStateOf<String?>(null) }
-    var tiguaTouched by remember { mutableStateOf<Boolean?>(null) }
+    var sexTouched by rememberSaveable { mutableStateOf<String?>(null) }
+    var sittingTouched by rememberSaveable { mutableStateOf<String?>(null) }
+    var degreesTouched by rememberSaveable { mutableStateOf<String?>(null) }
+    var moveInTouched by rememberSaveable { mutableStateOf<String?>(null) }
+    var tiguaTouched by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val sex = sexTouched ?: savedSex ?: "男"
     val sitting = sittingTouched ?: savedSitting ?: "不填"
     val degrees = degreesTouched ?: savedDegrees ?: ""
     val moveIn = moveInTouched ?: savedMoveIn ?: ""
     val tigua = tiguaTouched ?: false
     var err by remember { mutableStateOf<String?>(null) }
+    var submitting by remember { mutableStateOf(false) }
     var lastDate by remember { mutableStateOf<String?>(null) }
-    val birth = remember(savedDate) { BirthInputState(savedDate ?: "") }
+    val birth = rememberSaveable(saver = BirthInputStateSaver) { BirthInputState(savedDate ?: "") }
+    LaunchedEffect(savedDate) {
+        if (!birth.touched) birth.solarDate = savedDate.orEmpty()
+    }
     val inputKey = listOf(
         birth.fingerprint(), sex, sitting, degrees.trim(), moveIn.trim(), tigua,
     ).joinToString("|")
@@ -1365,36 +1531,46 @@ fun FengshuiScreen(onGoSettings: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             Button(
                 onClick = {
-                    scope.launch(Dispatchers.Default) {
+                    if (submitting) return@Button
+                    val requestedKey = inputKey
+                    scope.launch {
+                        submitting = true
+                        err = null
                         try {
                             val d = birth.resolve()
-                            val off = degrees.trim().toDoubleOrNull()
-                            val mountain = when {
-                                off != null -> FengshuiEngine.degToMountain(off).first
-                                sitting != "不填" -> sitting.substring(0, 1)
-                                else -> null
+                            val off = parseCompassDegreesOrNull(degrees)
+                            val moveInYear = parseMoveInYearOrNull(moveIn)
+                            val result = withContext(Dispatchers.Default) {
+                                val mountain = when {
+                                    off != null -> FengshuiEngine.degToMountain(off).first
+                                    sitting != "不填" -> sitting.substring(0, 1)
+                                    else -> null
+                                }
+                                val offForJian = off?.let { FengshuiEngine.degToMountain(it).second }
+                                mountain to FengshuiEngine.bazhai(
+                                    d, sex == "男", mountain, tigua, offForJian, moveInYear,
+                                )
                             }
-                            val offForJian = off?.let { FengshuiEngine.degToMountain(it).second }
-                            val moveInYear = moveIn.trim().toIntOrNull()?.takeIf { it in 1864..2100 }
                             InputMemoryStore.save(context, "fengshui.date", d.toString())
                             InputMemoryStore.save(context, "fengshui.sex", sex)
-                            lastDate = d.toString()
                             InputMemoryStore.save(context, "fengshui.sitting", sitting)
-                            InputMemoryStore.save(context, "fengshui.degrees", degrees)
-                            InputMemoryStore.save(context, "fengshui.movein", moveIn)
-                            ChartHub.fengshui = mountain to FengshuiEngine.bazhai(
-                                d, sex == "男", mountain, tigua, offForJian, moveInYear,
-                            )
-                            ChartHub.fengshuiInput = inputKey
-                            err = null
+                            InputMemoryStore.save(context, "fengshui.degrees", degrees.trim())
+                            InputMemoryStore.save(context, "fengshui.movein", moveIn.trim())
+                            lastDate = d.toString()
+                            ChartHub.fengshui = result
+                            ChartHub.fengshuiInput = requestedKey
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
-                            err = e.message ?: "计算失败"
-                            ChartHub.fengshui = null
+                            err = e.message ?: "计算失败，请重试"
+                        } finally {
+                            submitting = false
                         }
                     }
                 },
+                enabled = !submitting,
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("开始分析") }
+            ) { Text(if (submitting) "分析中…" else "开始分析") }
             err?.let {
                 Spacer(Modifier.height(8.dp))
                 Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
@@ -1519,22 +1695,30 @@ fun FengshuiScreen(onGoSettings: () -> Unit) {
 fun SettingsScreen(onBack: () -> Unit, onHistory: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val saved by remember { LlmConfigStore.flow(context) }.collectAsState(initial = LlmConfig())
+    val loaded by produceState<LlmConfig?>(initialValue = null, context) {
+        LlmConfigStore.flow(context).collect { value = it }
+    }
+    val saved = loaded ?: return
     val themeMode by remember { AppSettingsStore.flow(context) }.collectAsState(initial = "dark")
     val dynamicColor by remember { AppSettingsStore.dynamicColorFlow(context) }.collectAsState(initial = false)
-    var provider by remember(saved.provider) { mutableStateOf(saved.provider) }
-    var baseUrl by remember(saved.baseUrl) { mutableStateOf(saved.baseUrl) }
-    var apiKey by remember(saved.apiKey) { mutableStateOf(saved.apiKey) }
-    var model by remember(saved.model) { mutableStateOf(saved.model) }
+    var provider by rememberSaveable { mutableStateOf(saved.provider) }
+    var baseUrl by rememberSaveable { mutableStateOf(saved.baseUrl) }
+    var apiKey by remember { mutableStateOf(saved.apiKey) }
+    var model by rememberSaveable { mutableStateOf(saved.model) }
     var testing by remember { mutableStateOf(false) }
+    var testJob by remember { mutableStateOf<Job?>(null) }
     var testOk by remember { mutableStateOf<Long?>(null) }
     var testedKey by remember { mutableStateOf<String?>(null) }
     var testErr by remember { mutableStateOf<String?>(null) }
     var savedHint by remember { mutableStateOf(false) }
+    var showClearKey by remember { mutableStateOf(false) }
 
+    val draft = LlmConfig(baseUrl, apiKey, model, provider)
+    val validationError = draft.validationError()
+    val urlError = draft.baseUrlValidationError()
     val currentKey = listOf(provider, baseUrl.trim(), apiKey.trim(), model.trim()).joinToString("|")
-    val canTest = baseUrl.isNotBlank() && apiKey.isNotBlank() && model.isNotBlank() && !testing
-    val canSave = testOk != null && testedKey == currentKey && !testing
+    val canTest = validationError == null && !testing
+    val canSave = testOk != null && testedKey == currentKey && validationError == null && !testing
 
     Column(
         Modifier
@@ -1577,6 +1761,10 @@ fun SettingsScreen(onBack: () -> Unit, onHistory: () -> Unit) {
                 label = { Text("API 地址（含版本路径）") },
                 placeholder = { Text("https://api.deepseek.com/v1") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
+                isError = baseUrl.isNotBlank() && urlError != null,
+                supportingText = if (baseUrl.isNotBlank() && urlError != null) {
+                    { Text(urlError) }
+                } else null,
             )
             Spacer(Modifier.height(8.dp))
             var showKey by remember { mutableStateOf(false) }
@@ -1591,6 +1779,18 @@ fun SettingsScreen(onBack: () -> Unit, onHistory: () -> Unit) {
                     }
                 },
             )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Key 由系统密钥库加密保护，不会以明文写入配置。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = { showClearKey = true },
+                    enabled = apiKey.isNotBlank(),
+                ) { Text("清除 Key") }
+            }
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = model, onValueChange = { model = it; testOk = null; testErr = null; savedHint = false },
@@ -1602,20 +1802,27 @@ fun SettingsScreen(onBack: () -> Unit, onHistory: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = {
-                        scope.launch {
-                            val keyAtClick = currentKey
-                            testing = true
-                            testOk = null
-                            testErr = null
-                            val res = LlmClient.test(LlmConfig(baseUrl, apiKey, model, provider))
-                            testing = false
-                            res.onSuccess { testOk = it; testedKey = keyAtClick }
-                                .onFailure { testErr = LlmClient.friendlyError(it) }
+                        if (testing) return@OutlinedButton
+                        val keyAtClick = currentKey
+                        testing = true
+                        testOk = null
+                        testErr = null
+                        testJob = scope.launch {
+                            try {
+                                val res = LlmClient.test(draft)
+                                res.onSuccess { testOk = it; testedKey = keyAtClick }
+                                    .onFailure { testErr = LlmClient.friendlyError(it) }
+                            } finally {
+                                testing = false
+                            }
                         }
                     },
                     enabled = canTest,
                 ) { Text(if (testing) "测试中…" else "测试连接") }
-                if (testing) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                if (testing) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                    TextButton(onClick = { testJob?.cancel() }) { Text("取消") }
+                }
             }
             testOk?.let {
                 Spacer(Modifier.height(6.dp))
@@ -1653,7 +1860,7 @@ fun SettingsScreen(onBack: () -> Unit, onHistory: () -> Unit) {
             }
             if (savedHint) {
                 Spacer(Modifier.height(6.dp))
-                Text("已保存 · 仅存储在本机", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Text("已保存 · Key 已由系统密钥库加密保护", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -1691,6 +1898,30 @@ fun SettingsScreen(onBack: () -> Unit, onHistory: () -> Unit) {
             "出生信息只保存在本机；发送给 LLM 的仅为排盘所需最小字段；解读记录同样仅保存在本机。所有解读仅供娱乐参考。",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    if (showClearKey) {
+        AlertDialog(
+            onDismissRequest = { showClearKey = false },
+            title = { Text("清除本机 API Key？") },
+            text = { Text("清除后需要重新填写并测试连接，其他模型配置会保留。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch {
+                        LlmConfigStore.clearApiKey(context)
+                        apiKey = ""
+                        testOk = null
+                        testedKey = null
+                        testErr = null
+                        savedHint = false
+                    }
+                    showClearKey = false
+                }) { Text("确认清除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearKey = false }) { Text("取消") }
+            },
         )
     }
 }
